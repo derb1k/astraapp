@@ -1,4 +1,4 @@
-# AstraApp — деплой Telegram Mini App
+# FoodiePet — отдельный деплой Telegram Mini App
 
 Один сервис (Fastify) раздаёт и фронтенд, и API. Нужен **HTTPS** — Telegram требует его для Mini App.
 
@@ -35,7 +35,7 @@ node dist/index.js                      # проверь, что в логе: [s
 Дальше systemd-unit + nginx с Let's Encrypt (`certbot --nginx`).
 
 ## Подключение к Telegram (@BotFather)
-1. `/newbot` для отдельного бота AstraApp → сохрани токен в `BOT_TOKEN`.
+1. Создай отдельного бота для тестовой версии FoodiePet через `/newbot` и сохрани токен в `BOT_TOKEN`.
 2. Bot Settings → **Mini App** → Configure Mini App → укажи HTTPS-URL из деплоя (например `https://<имя-сервиса>.onrender.com/`).
 3. Optionally: `/setuserpic`, описание, `Menu Button` → откроет апп одной кнопкой.
 4. Открой бота в Telegram → мини-апп должен запуститься; авторизация пройдёт автоматически через initData.
