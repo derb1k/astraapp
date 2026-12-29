@@ -3,7 +3,7 @@
  *  - PostgresDb — PostgreSQL (через `postgres`), для прода; включается env DATABASE_URL.
  *  - MemoryDb   — in-memory + JSON-снимок на диске, для разработки/тестов без базы.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import type { SyncPayload } from './shared/types.js';
 
 export interface UserRow {
@@ -16,7 +16,7 @@ export interface UserRow {
 export interface Storage {
   upsertUser(tgId: number, username: string | null, firstName: string): Promise<UserRow>;
   getState(userId: string): Promise<SyncPayload | null>;
-  putState(userId: string, state: SyncPayload): Promise<void>;
+  putState(userId: string, state: SyncPayload, expected: number | null): Promise<boolean>;
   createSession(tokenHash: string, userId: string): Promise<void>;
   getSessionUserId(tokenHash: string): Promise<string | null>;
   searchFoods(query: string, limit: number): Promise<unknown[]>;
@@ -38,17 +38,14 @@ export class MemoryDb implements Storage {
   constructor(private snapshotPath: string, foods: unknown[]) {
     this.foods = foods;
     if (existsSync(snapshotPath)) {
-      try {
-        this.data = JSON.parse(readFileSync(snapshotPath, 'utf8'));
-      } catch {
-        /* стартуем с чистыми данными */
-      }
+      this.data = JSON.parse(readFileSync(snapshotPath, 'utf8'));
     }
   }
 
   private persist() {
     mkdirSync(this.snapshotPath.slice(0, this.snapshotPath.lastIndexOf('/')), { recursive: true });
-    writeFileSync(this.snapshotPath, JSON.stringify(this.data));
+    writeFileSync(this.snapshotPath + '.tmp', JSON.stringify(this.data));
+    renameSync(this.snapshotPath + '.tmp', this.snapshotPath);
   }
 
   async upsertUser(tgId: number, username: string | null, firstName: string): Promise<UserRow> {
@@ -72,9 +69,18 @@ export class MemoryDb implements Storage {
     return this.data.states[userId] ?? null;
   }
 
-  async putState(userId: string, state: SyncPayload): Promise<void> {
+  async putState(userId: string, state: SyncPayload, expected: number | null): Promise<boolean> {
+    const old = this.data.states[userId];
+    if ((old ? old.revision ?? 0 : null) !== expected) return false;
     this.data.states[userId] = state;
-    this.persist();
+    try {
+      this.persist();
+      return true;
+    } catch (error) {
+      if (old) this.data.states[userId] = old;
+      else delete this.data.states[userId];
+      throw error;
+    }
   }
 
   async createSession(tokenHash: string, userId: string): Promise<void> {
@@ -171,12 +177,17 @@ export class PostgresDb implements Storage {
     return rows[0]?.state ?? null;
   }
 
-  async putState(userId: string, state: SyncPayload): Promise<void> {
-    // JSONB-параметр передаём строкой с явным кастом ::jsonb — иначе postgres.js не выводит тип для whole-object параметра
+  async putState(userId: string, state: SyncPayload, expected: number | null): Promise<boolean> {
+    // Check and write in one SQL statement, also for the first concurrent insert.
     const json = JSON.stringify(state);
-    await this.sql`
-      INSERT INTO user_states (user_id, state, updated_at) VALUES (${userId}, ${json}::jsonb, now())
-      ON CONFLICT (user_id) DO UPDATE SET state=${json}::jsonb, updated_at=now()`;
+    const rows = expected === null
+      ? await this.sql`INSERT INTO user_states (user_id, state)
+          VALUES (${userId}, ${json}::text::jsonb)
+          ON CONFLICT (user_id) DO NOTHING RETURNING user_id`
+      : await this.sql`UPDATE user_states SET state=${json}::text::jsonb, updated_at=now()
+          WHERE user_id=${userId} AND COALESCE((state->>'revision')::bigint, 0)=${expected}
+          RETURNING user_id`;
+    return rows.length === 1;
   }
 
   async createSession(tokenHash: string, userId: string): Promise<void> {

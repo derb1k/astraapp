@@ -1,33 +1,5 @@
-export interface FoodItem {
-  id: string;
-  name: string;
-  emoji: string;
-  category: string;
-  /** на 100 г */
-  kcal: number;
-  protein: number;
-  fat: number;
-  carbs: number;
-  /** типичная порция, г */
-  defaultPortion: number;
-}
-
-export interface MealEntry {
-  id: string;
-  foodId: string; // 'custom' для ручных блюд
-  name: string;
-  emoji: string;
-  grams: number;
-  kcal: number;
-  protein: number;
-  fat: number;
-  carbs: number;
-  mealType: MealType;
-  date: string; // YYYY-MM-DD
-  time: string; // HH:MM
-}
-
-export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack';
+import type { MealType, UserProfile } from '../../server/src/shared/types';
+export type { FoodItem, MealEntry, MealType, UserProfile, PetState, PetSpecies } from '../../server/src/shared/types';
 
 export const MEAL_TYPES: Record<MealType, { label: string; emoji: string }> = {
   breakfast: { label: 'Завтрак', emoji: '🌅' },
@@ -35,39 +7,6 @@ export const MEAL_TYPES: Record<MealType, { label: string; emoji: string }> = {
   dinner: { label: 'Ужин', emoji: '🌆' },
   snack: { label: 'Перекус', emoji: '🍪' },
 };
-
-export interface UserProfile {
-  gender: 'm' | 'f';
-  age: number;
-  weight: number; // кг
-  height: number; // см
-  activity: number; // коэффициент 1.2..1.9
-  goal: 'lose' | 'maintain' | 'gain';
-  /** Ручная цель в ккал; null — считать по формуле */
-  customGoal: number | null;
-}
-
-export type PetSpecies = 'cat' | 'dog' | 'guinea';
-
-export interface PetState {
-  species: PetSpecies;
-  name: string;
-  xp: number;
-  mood: number; // 0..100
-  petsCount?: number; // сколько раз погладили
-  achievements?: string[]; // id полученных достижений
-}
-
-/** Расчёт КБЖУ по граммам */
-export function calcMacros(food: FoodItem, grams: number) {
-  const k = grams / 100;
-  return {
-    kcal: Math.round(food.kcal * k),
-    protein: +(food.protein * k).toFixed(1),
-    fat: +(food.fat * k).toFixed(1),
-    carbs: +(food.carbs * k).toFixed(1),
-  };
-}
 
 /** Суточная норма ккал: Миффлин-Сан Жеор × активность, корректировка по цели.
  *  Если задана ручная цель (customGoal) — используется она. */

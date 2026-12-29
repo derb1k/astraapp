@@ -5,17 +5,8 @@
  */
 
 const PREFIX = 'fp:v1';
-let uid = '';
-
-export function currentUid(): string {
-  return uid || 'anon';
-}
-
-/** Установить id пользователя до чтения любых данных (вызывается из store при старте) */
-export function setStorageUser(newUid: string) {
-  if (newUid === uid) return;
-  uid = newUid;
-}
+const uid = resolveUserId();
+export function currentUid() { return uid; }
 
 /**
  * Определить пользователя: сначала Telegram initDataUnsafe,
@@ -42,22 +33,4 @@ export function resolveUserId(): string {
 
 export function storageKey(bucket: string): string {
   return `${PREFIX}:${bucket}:${currentUid()}`;
-}
-
-/** Токен API привязан к пользователю — тоже ключуем по uid */
-export function tokenKey(): string {
-  return `${PREFIX}:token:${currentUid()}`;
-}
-
-/** Очистка legacy-ключей старой схемы (без пространства имён) — один раз */
-const LEGACY_KEYS = ['fp_meals', 'fp_profile', 'fp_pet', 'fp_petted', 'fp_saved_at', 'fp_token', 'fp_dev_id'];
-let legacyCleaned = false;
-export function cleanupLegacyKeys() {
-  if (legacyCleaned) return;
-  legacyCleaned = true;
-  try {
-    for (const k of LEGACY_KEYS) localStorage.removeItem(k);
-  } catch {
-    /* ignore */
-  }
 }

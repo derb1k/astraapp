@@ -2,6 +2,7 @@
  * FoodiePet API (Этап 7). Fastify + Storage (Postgres в проде / Memory в dev).
  * Эндпоинты: POST /api/auth, GET /api/state, POST /api/sync, GET /api/foods/search.
  */
+import { applyPetting, DAILY_PETS, withProgress } from './shared/progress.js';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import { readFileSync } from 'node:fs';
@@ -59,9 +60,10 @@ function validateState(body: unknown): SyncPayload {
   if (!b || typeof b !== 'object') throw bad('тело должно быть объектом');
 
   if (!Array.isArray(b.meals) || b.meals.length > 5000) throw bad('meals: массив до 5000 записей');
+  if (new Set(b.meals.map(m => m?.id)).size !== b.meals.length) throw bad('duplicate meal id');
   for (const m of b.meals as MealEntry[]) {
     if (!m || typeof m.id !== 'string' || typeof m.name !== 'string') throw bad('meal: неверная структура');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(m.date)) throw bad('meal.date: формат YYYY-MM-DD');
+    if (typeof m.time !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(m.date) || !Number.isFinite(Date.parse(m.date)) || new Date(m.date).toISOString().slice(0,10) !== m.date) throw bad('meal.date: формат YYYY-MM-DD');
     if (!MEAL_TYPES.includes(m.mealType)) throw bad('meal.mealType недопустим');
     for (const k of ['grams', 'kcal', 'protein', 'fat', 'carbs'] as const) {
       const v = m[k];
@@ -73,8 +75,9 @@ function validateState(body: unknown): SyncPayload {
   if (b.profile === null || b.profile === undefined) {
     // профиль ещё не заполнен — разрешаем синхронизацию только приёмов пищи
     if (b.pet !== null && b.pet !== undefined) throw bad('pet без profile не допускается');
-    return { meals: b.meals, profile: null as never, pet: null as never, savedAt: String(b.savedAt ?? new Date().toISOString()) };
+    return { meals: b.meals, profile: null, pet: null, savedAt: String(b.savedAt ?? new Date().toISOString()) };
   }
+  if (![p.age, p.weight, p.height, p.activity].every(Number.isFinite)) throw bad('profile numbers');
   if (!['m', 'f'].includes(p.gender)) throw bad('profile.gender');
   if (!(p.age >= 10 && p.age <= 100)) throw bad('profile.age 10..100');
   if (!(p.weight >= 25 && p.weight <= 350)) throw bad('profile.weight');
@@ -90,12 +93,14 @@ function validateState(body: unknown): SyncPayload {
   if (!(typeof pet.xp === 'number' && pet.xp >= 0 && pet.xp <= 1_000_000)) throw bad('pet.xp');
   if (!(typeof pet.mood === 'number' && pet.mood >= 0 && pet.mood <= 100)) throw bad('pet.mood');
 
+  if (pet.achievements !== undefined && (!Array.isArray(pet.achievements) ||
+      !pet.achievements.every(id => typeof id === 'string'))) throw bad('pet.achievements');
   return { meals: b.meals, profile: p, pet, savedAt: String(b.savedAt ?? new Date().toISOString()) };
 }
 
 /* ---------- сервер ---------- */
 
-const app = Fastify({ logger: false });
+const app = Fastify({ logger: false, bodyLimit: 4 * 1024 * 1024 });
 await app.register(cors, { origin: true });
 
 const storage = await createStorage();
@@ -111,13 +116,13 @@ app.post<{ Body: { initData?: string } }>('/api/auth', async (req, reply) => {
   } else if (BOT_TOKEN) {
     tgUser = validateInitData(raw, BOT_TOKEN);
   }
-  if (!tgUser) return reply.code(401).send({ error: 'invalid init data' });
+  if (!tgUser || !Number.isSafeInteger(tgUser.id) || tgUser.id <= 0) return reply.code(401).send({ error: 'invalid init data' });
 
   const user = await storage.upsertUser(tgUser.id, tgUser.username, tgUser.firstName);
   const token = newSessionToken();
   await storage.createSession(hashToken(token), user.id);
   const state = await storage.getState(user.id);
-  return { token, user: { id: user.id, tgUsername: user.username, firstName: user.firstName }, state };
+  return { token, user: { id: user.id, tgId: tgUser.id, tgUsername: user.username, firstName: user.firstName }, state };
 });
 
 async function authed(req: { headers: Record<string, string | string[] | undefined> }): Promise<string> {
@@ -130,13 +135,33 @@ async function authed(req: { headers: Record<string, string | string[] | undefin
   return userId;
 }
 
-/** Защита от перезаписи устаревшей версией (P0-аудит): серверное состояние свежее — 409 */
-function assertNotStale(serverSavedAt: string | null | undefined, incomingSavedAt: string): void {
-  const s = serverSavedAt ? Date.parse(serverSavedAt) : NaN;
-  const i = Date.parse(incomingSavedAt);
-  if (!Number.isNaN(s) && !Number.isNaN(i) && s > i) {
-    throw Object.assign(new Error('stale state: сервер содержит более свежую версию'), { statusCode: 409 });
+// Only the server can carry over historical petting credit. Never trust a client XP total.
+function validateProgress(state: SyncPayload, current: SyncPayload | null) {
+  if (!state.pet) {
+    if (current?.pet) throw bad('missing existing pet');
+    return;
   }
+  const input = state.pet;
+  let pet: PetState = {
+    name: input.name, species: input.species, xp: 0, mood: input.mood,
+    achievements: current?.pet?.achievements ?? [],
+    petsCount: current?.pet?.petsCount ?? 0,
+    petting: current?.pet?.petting ?? {},
+  };
+  if (input.petting !== undefined && (!input.petting || typeof input.petting !== 'object' || Array.isArray(input.petting)))
+    throw bad('pet.petting');
+  const now = Date.now();
+  for (const [day, count] of Object.entries(input.petting ?? {})) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isInteger(count) || count < 0 || count > DAILY_PETS)
+      throw bad('pet.petting');
+    const date = Date.parse(day);
+    if (!Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== day) throw bad('pet.petting date');
+    // Allow local calendar days in all time zones and delayed offline delivery.
+    if (date > now + 14 * 3600000 || date < now - 8 * 86400000) continue;
+    pet = applyPetting(pet, day, count);
+  }
+  state.pet = withProgress(pet, state.meals);
+  if (state.pet.species !== input.species) throw bad('pet species locked');
 }
 
 app.get('/api/state', async (req, reply) => {
@@ -157,15 +182,19 @@ app.post<{ Body: unknown }>('/api/sync', async (req, reply) => {
     return reply.code((e as { statusCode?: number }).statusCode ?? 500).send({ error: (e as Error).message });
   }
   try {
+    const expected = (req.body as { baseRevision?: number | null })?.baseRevision;
+    if (expected !== null && (!Number.isSafeInteger(expected) || expected === undefined || expected < 0))
+      return reply.code(428).send({ error: 'baseRevision required' });
     const state = validateState(req.body);
-    // P0-аудит: не позволяем устаревшей локальной копии перезаписать свежее серверное состояние.
-    // Исключение — пустой профиль (валидатор возвращает savedAt=now, он всегда «свежий»).
     const current = await storage.getState(userId);
-    if (current && state.profile !== null && state.profile !== undefined) {
-      assertNotStale((current as { savedAt?: string }).savedAt, state.savedAt);
-    }
-    await storage.putState(userId, state);
-    return { ok: true, savedAt: state.savedAt };
+    if (expected !== (current ? current.revision ?? 0 : null))
+      return reply.code(409).send({ error: 'state changed' });
+    validateProgress(state, current);
+    state.revision = (expected ?? 0) + 1;
+    state.savedAt = new Date().toISOString();
+    if (!await storage.putState(userId, state, expected))
+      return reply.code(409).send({ error: 'state changed' });
+    return { ok: true, state };
   } catch (e) {
     const code = (e as { statusCode?: number }).statusCode ?? 500;
     return reply.code(code).send({ error: (e as Error).message });
@@ -210,6 +239,6 @@ try {
   console.error('[static] ⛔ Ошибка при подключении @fastify/static:', err);
 }
 
-app.listen({ port: PORT, host: '0.0.0.0' }).then(() => {
-  console.log(`FoodiePet API: http://0.0.0.0:${PORT} (${DEV_MODE ? 'DEV' : 'prod'}${DATABASE_URL ? ', postgres' : ', memory'})`);
+app.listen({ port: PORT, host: DEV_MODE ? '127.0.0.1' : '0.0.0.0' }).then((address) => {
+  console.log(`FoodiePet API: ${address} (${DEV_MODE ? 'DEV' : 'prod'}${DATABASE_URL ? ', postgres' : ', memory'})`);
 });

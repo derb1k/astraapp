@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useSyncExternalStore, useState } from 'react';
 import Home from './pages/Home';
 import Add from './pages/Add';
 import Diary from './pages/Diary';
@@ -7,7 +7,8 @@ import Stats from './pages/Stats';
 import Achievements from './pages/Achievements';
 import Profile from './pages/Profile';
 import { useTheme } from './lib/theme';
-import { getSyncStatus, onSyncStatus, retryPush } from './lib/api';
+import { getSyncStatus, onSyncStatus } from './lib/api';
+import { retryPush } from './lib/store';
 import type { MealType } from './lib/types';
 
 type Tab = 'home' | 'add' | 'diary' | 'pets' | 'stats' | 'profile';
@@ -79,8 +80,8 @@ export default function App() {
 
 /** Видимый статус синхронизации (P1-аудит): показываем только проблемы + кнопка повтора */
 function SyncBadge() {
-  const [st, setSt] = useState(getSyncStatus());
-  useEffect(() => onSyncStatus(setSt), []);
+  const st = useSyncExternalStore(onSyncStatus, getSyncStatus);
+  if (st === 'storage-error') return <div role="alert">Записи не сохранены. Проверь свободное место и доступ к хранилищу. Не очищай данные приложения.</div>;
   if (st !== 'offline' && st !== 'error') return null;
   return (
     <div

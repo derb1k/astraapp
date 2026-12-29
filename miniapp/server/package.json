@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "main": "dist/index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "npm run build:api && node --test tests/*.test.mjs",
     "dev": "tsx src/index.ts",
-    "build": "tsc -p tsconfig.json && mkdir -p dist/data && cp src/data/foods.json dist/data/ && (cd .. && npm run build && rm -rf server/dist/client-dist && cp -r dist server/dist/client-dist)",
+    "build:api": "tsc -p tsconfig.json && mkdir -p dist/data && cp src/data/foods.json dist/data/",
+    "build": "npm run build:api && (cd .. && npm run build && rm -rf server/dist/client-dist && cp -r dist server/dist/client-dist)",
     "start": "node dist/index.js",
     "seed": "tsx src/data/export.ts"
   },

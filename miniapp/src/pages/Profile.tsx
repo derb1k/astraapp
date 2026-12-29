@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useStore } from '../lib/store';
+import { useStore, hasLegacyMeals, importLegacyMeals } from '../lib/store';
 import { dailyNorm } from '../lib/types';
 import type { PetState, UserProfile } from '../lib/types';
 import { PET_SPECIES } from '../lib/pet';
@@ -48,17 +48,16 @@ export default function Profile() {
         if (raw !== '' && n >= lo && n <= hi) upd({ [key]: n } as Partial<UserProfile>);
       },
       onBlur: () => {
-        setDrafts((d) => {
-          const n = { ...d };
-          const raw = d[key];
-          delete n[key];
-          if (raw !== undefined && raw !== '') {
-            const v = Number(raw);
-            const [lo, hi] = RANGE[key];
-            if (!Number.isNaN(v)) upd({ [key]: Math.min(hi, Math.max(lo, v)) } as Partial<UserProfile>);
-          }
-          return n;
+        const raw = drafts[key];
+        setDrafts(d => {
+          const next = { ...d };
+          delete next[key];
+          return next;
         });
+        if (raw !== undefined && raw !== '' && Number.isFinite(Number(raw))) {
+          const [lo, hi] = RANGE[key];
+          upd({ [key]: Math.min(hi, Math.max(lo, Number(raw))) });
+        }
       },
     };
   };
@@ -149,7 +148,8 @@ export default function Profile() {
       </div>
 
       <div className="card muted small-text">
-        ⚙️ Сейчас данные хранятся локально в этом устройстве (MVP). В Этапе 7 подключается backend на Node.js + PostgreSQL — история станет доступной с любого устройства и появится общий рейтинг с друзьями.
+        Изменения хранятся на устройстве и синхронизируются при подключении к серверу.
+        {hasLegacyMeals() && <button className="btn-secondary" onClick={importLegacyMeals}>Перенести старый дневник</button>}
       </div>
     </div>
   );

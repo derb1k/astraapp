@@ -48,6 +48,7 @@ export interface PetState {
   name: string;
   xp: number;
   mood: number;
+  petting?: Record<string, number>;
   petsCount?: number;
   achievements?: string[];
 }
@@ -55,14 +56,14 @@ export interface PetState {
 /** Полное состояние пользователя — ответ GET /api/state и тело POST /api/sync */
 export interface SyncPayload {
   meals: MealEntry[];
-  profile: UserProfile;
-  pet: PetState;
-  /** отметка последнего сохранения на клиенте (для конфликта «последнее побеждает») */
+  profile: UserProfile | null;
+  pet: PetState | null;
+  revision?: number;
   savedAt: string;
 }
 
 export interface AuthResponse {
   token: string;
-  user: { id: string; tgUsername: string | null; firstName: string };
+  user: { id: string; tgId: number; tgUsername: string | null; firstName: string };
   state: SyncPayload | null;
 }

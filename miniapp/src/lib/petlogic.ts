@@ -1,65 +1,15 @@
-import type { MealEntry, PetState } from './types';
-import { todayISO as localToday } from './types';
+import type { PetState } from './types';
 
-/**
- * Игровая логика питомца (по ТЗ): опыт начисляется за ведение дневника,
- * а НЕ за количество съеденных калорий. Питомец не поощряет переедание.
- */
+export { isSpeciesUnlocked, levelFromXp } from '../../server/src/shared/progress';
 
-export const XP_FIRST_ENTRY = 10; // первая запись за день
-export const XP_NEW_MEAL_TYPE = 5; // каждый новый приём пищи за день
-export const XP_DAY_COMPLETE = 15; // заполнен дневник за день (все приёмы)
-
-export interface AchievementsDef {
-  id: string;
-  emoji: string;
-  title: string;
-  desc: string;
-  check: (ctx: AchCtx) => boolean;
-}
-interface AchCtx {
-  meals: MealEntry[];
-  pet: PetState;
-  streakDays: number;
-  entriesToday: number;
-}
-
-export const ACHIEVEMENTS: AchievementsDef[] = [
-  { id: 'first', emoji: '🐣', title: 'Первые шаги', desc: 'Первая запись еды', check: (c) => c.meals.length >= 1 },
-  { id: 'd3', emoji: '🌱', title: 'Начало пути', desc: '3 дня ведения дневника', check: (c) => distinctDays(c.meals) >= 3 },
-  { id: 's7', emoji: '🔥', title: 'Постоянство', desc: '7 дней подряд без пропусков', check: (c) => c.streakDays >= 7 },
-  { id: 'm30', emoji: '🏅', title: 'Месяц заботы', desc: '30 дней активности', check: (c) => distinctDays(c.meals) >= 30 },
-  { id: 'petter', emoji: '🤲', title: 'Заботливый хозяин', desc: 'Погладь питомца 10 раз', check: (c) => (c.pet.petsCount ?? 0) >= 10 },
-  { id: 'full', emoji: '📋', title: 'Полный дневник', desc: 'Все 4 приёма пищи за день', check: (c) => todayMealTypes(c.meals).length >= 4 },
+export const ACHIEVEMENTS = [
+  { id: 'first', emoji: '🐣', title: 'Первые шаги', desc: 'Первая запись еды' },
+  { id: 'd3', emoji: '🌱', title: 'Начало пути', desc: '3 дня ведения дневника' },
+  { id: 's7', emoji: '🔥', title: 'Постоянство', desc: '7 дней подряд без пропусков' },
+  { id: 'm30', emoji: '🏅', title: 'Месяц заботы', desc: '30 дней активности' },
+  { id: 'petter', emoji: '🤲', title: 'Заботливый хозяин', desc: 'Погладь питомца 10 раз' },
+  { id: 'full', emoji: '📋', title: 'Полный дневник', desc: 'Все 4 приёма пищи за день' },
 ];
-
-export function distinctDays(meals: MealEntry[]): number {
-  return new Set(meals.map((m) => m.date)).size;
-}
-
-export function todayMealTypes(meals: MealEntry[], date?: string): string[] {
-  const d = date ?? localToday();
-  return [...new Set(meals.filter((m) => m.date === d).map((m) => m.mealType))];
-}
-
-/** Сколько XP дают сегодняшние записи (детерминированно — без накрутки) */
-export function computeEarnedXp(meals: MealEntry[], date: string): number {
-  const day = meals.filter((m) => m.date === date);
-  if (day.length === 0) return 0;
-  let xp = XP_FIRST_ENTRY;
-  const types = new Set(day.map((m) => m.mealType));
-  xp += (types.size - 1) * XP_NEW_MEAL_TYPE;
-  if (types.size >= 4) xp += XP_DAY_COMPLETE;
-  return xp;
-}
-
-/** Уровень: 100 XP на уровень, дальше растёт линейно */
-export function levelFromXp(xp: number): { level: number; progress: number; intoLevel: number; needed: number } {
-  const per = 100;
-  const level = Math.floor(xp / per) + 1;
-  const intoLevel = xp % per;
-  return { level, progress: Math.round((intoLevel / per) * 100), intoLevel, needed: per };
-}
 
 export const LEVEL_TITLES = ['Малыш', 'Юниор', 'Взрослый', 'Чемпион', 'Легенда'];
 export function levelTitle(level: number): string {
@@ -110,12 +60,3 @@ export const SPECIES: SpeciesInfo[] = [
   { id: 'dog', label: 'Собачка', emoji: '🐶', unlockedByDefault: false, unlockHint: 'Откроется на уровне 2' },
   { id: 'guinea', label: 'Морская свинка', emoji: '🐹', unlockedByDefault: false, unlockHint: 'Откроется на уровне 3' },
 ];
-
-export function isSpeciesUnlocked(id: PetState['species'], level: number): boolean {
-  const s = SPECIES.find((x) => x.id === id);
-  if (!s) return false;
-  if (s.unlockedByDefault) return true;
-  if (id === 'dog') return level >= 2;
-  if (id === 'guinea') return level >= 3;
-  return false;
-}

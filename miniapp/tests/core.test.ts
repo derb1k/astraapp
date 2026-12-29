@@ -1,0 +1,124 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { convertValues } from '../src/lib/nutrition';
+import { searchFoods } from '../src/data/foods';
+import { applyPetting, isSpeciesUnlocked, levelFromXp, withProgress } from '../server/src/shared/progress';
+import { defaults, materialize, type Journal } from '../src/lib/sync-types';
+import { syncJournal } from '../src/lib/sync';
+import { pull, push } from '../src/lib/api';
+import type { MealEntry } from '../src/lib/types';
+
+vi.mock('../src/lib/api', () => ({ pull: vi.fn(), push: vi.fn(), setStatus: vi.fn() }));
+const food = searchFoods('Гречневая каша')[0];
+const meal: MealEntry = {
+  ...food, id: 'm', foodId: food.id, date: '2026-03-01', time: '10:00', grams: 100, mealType: 'breakfast',
+};
+
+describe('portion units', () => {
+  it.each([[50,55],[100,110],[150,165],[200,220],[300,330]])('%i g', (g, kcal) => {
+    expect(convertValues(food, g, '100', 'portion').kcal).toBe(kcal);
+    expect(convertValues({...food, kcal}, g, 'portion', 'portion').kcal).toBe(kcal);
+  });
+  it('rounds macros once', () => {
+    expect(convertValues(food, 200, '100', 'portion')).toEqual({ kcal: 220, protein: 8.4, fat: 2.2, carbs: 42.6 });
+    expect(convertValues(food, 300, 'portion', 'portion').kcal).toBe(110);
+  });
+});
+
+describe('pet progress', () => {
+  it('credits unique meal types, revokes XP on deletion and preserves badges', () => {
+    const day = (['breakfast','lunch','dinner','snack'] as const).map(mealType => ({...meal, mealType}));
+    const full = withProgress(defaults.pet, [...day, meal]);
+    expect(full.xp).toBe(40);
+    expect(full.achievements).toContain('full');
+    expect(withProgress(full, [meal, meal])).toMatchObject({ xp: 10, achievements: full.achievements });
+  });
+  it('recognises a streak across month boundaries and ignores duplicate days', () => {
+    const meals = Array.from({length: 7}, (_,i) => ({
+      ...meal, date: new Date(Date.UTC(2024, 1, 26 + i)).toISOString().slice(0,10),
+    }));
+    expect(withProgress(defaults.pet, meals).achievements).toContain('s7');
+    expect(withProgress(defaults.pet, [...meals.slice(1), meals[1]]).achievements).not.toContain('s7');
+  });
+  it('does not count retried pets twice', () => {
+    const p = applyPetting(defaults.pet, meal.date, 3);
+    expect(applyPetting(p, meal.date, 3).petsCount).toBe(3);
+    expect(withProgress(applyPetting(p, meal.date, 5), [meal]).xp).toBe(15);
+  });
+  it('checks both level thresholds', () => {
+    for (const [species, threshold] of [['dog',100],['guinea',200]] as const) {
+      expect(isSpeciesUnlocked(species, levelFromXp(threshold-1).level)).toBe(false);
+      expect(isSpeciesUnlocked(species, levelFromXp(threshold).level)).toBe(true);
+    }
+  });
+});
+
+describe('sync', () => {
+  let journal: Journal;
+  const remote = { ...defaults, revision: 1, meals: [meal] };
+  const run = () => syncJournal(() => journal, next => { journal = next; });
+  beforeEach(() => {
+    vi.resetAllMocks();
+    journal = { base: null, pending: [] };
+  });
+  it('hydrates without reverse write', async () => {
+    vi.mocked(pull).mockResolvedValue(remote);
+    await run();
+    expect(push).not.toHaveBeenCalled();
+    expect(materialize(journal).meals).toEqual([meal]);
+  });
+  it('does not send an unchanged legacy snapshot over a newer profile', async () => {
+    journal.legacy = {...remote, profile:{...remote.profile, age:50}};
+    vi.mocked(pull).mockResolvedValue(remote);
+    await run();
+    expect(push).not.toHaveBeenCalled();
+    expect(materialize(journal).profile.age).toBe(remote.profile.age);
+  });
+  it('merges scoped old meals by ID and keeps offline additions during the first pull', async () => {
+    journal.legacy = {...remote, meals:[meal,{...meal,id:'old'}]};
+    vi.mocked(pull).mockImplementation(async () => {
+      journal.pending.push({add:{...meal,id:'new'}});
+      return remote;
+    });
+    vi.mocked(push).mockImplementation(async state => ({...state,revision:2}));
+    await run();
+    expect(materialize(journal).meals.map(m => m.id)).toEqual(['m','old','new']);
+  });
+  it('blocks writes after pull errors, empty responses and revision rollback', async () => {
+    journal = {base: remote, pending: [{remove: meal.id}]};
+    vi.mocked(pull).mockRejectedValueOnce(Error('503')).mockResolvedValueOnce(null).mockResolvedValueOnce({...remote,revision:0});
+    for (let i=0; i<3; i++) await expect(run()).rejects.toThrow();
+    expect(push).not.toHaveBeenCalled();
+    expect(journal.pending).toHaveLength(1);
+    expect(journal.base).toBe(remote);
+  });
+  it('rebases additions, explicit deletions and profile patches on 409', async () => {
+    journal.pending = [{remove: meal.id}, {add: {...meal, id:'offline'}}, {profile:{weight:80}}];
+    const other = { ...remote, revision: 2, meals:[meal, {...meal,id:'phone'}], profile:{...remote.profile, age:35} };
+    vi.mocked(pull).mockResolvedValueOnce(remote).mockResolvedValueOnce(other);
+    vi.mocked(push).mockResolvedValueOnce(null).mockImplementationOnce(async s => ({...s,revision:3}));
+    await run();
+    expect(push).toHaveBeenLastCalledWith(expect.anything(), 2);
+    expect(journal.base?.meals.map(m => m.id)).toEqual(['phone','offline']);
+    expect(journal.base?.profile).toMatchObject({age:35, weight:80});
+    expect(journal.pending).toEqual([]);
+  });
+  it('retains edits during a pending write and deduplicates replayed IDs', async () => {
+    journal.pending = [{add:meal}];
+    vi.mocked(pull).mockResolvedValue(remote);
+    vi.mocked(push).mockImplementation(async state => {
+      journal = {...journal,pending:[...journal.pending,{profile:{age:42}}]};
+      return {...state, revision:2};
+    });
+    await run();
+    expect(journal.pending).toEqual([{profile:{age:42}}]);
+    expect(materialize(journal).meals).toHaveLength(1);
+  });
+  it('stops after three conflicts without dropping local changes', async () => {
+    journal.pending = [{add:meal}];
+    vi.mocked(pull).mockResolvedValue(null);
+    vi.mocked(push).mockResolvedValue(null);
+    await expect(run()).rejects.toThrow();
+    expect(pull).toHaveBeenCalledTimes(3);
+    expect(journal.pending).toHaveLength(1);
+  });
+});

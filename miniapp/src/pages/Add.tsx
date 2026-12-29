@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { searchFoods, portionToPer100, per100ToPortion } from '../data/foods';
-import type { FoodValues } from '../data/foods';
-import { computeTotals } from '../lib/nutrition';
-import { calcMacros, MEAL_TYPES, todayISO } from '../lib/types';
+import { searchFoods } from '../data/foods';
+import { convertValues, type FoodValues, type NutritionMode } from '../lib/nutrition';
+import { MEAL_TYPES, todayISO } from '../lib/types';
 import type { FoodItem, MealType } from '../lib/types';
 import { useStore } from '../lib/store';
 import { haptic } from '../lib/telegram';
@@ -16,7 +15,7 @@ function guessMealType(): MealType {
   return 'snack';
 }
 
-type NutritionMode = '100' | 'portion';
+
 
 interface Props {
   onClose: () => void;
@@ -47,6 +46,8 @@ export default function Add({ onClose, date, preselectedType }: Props) {
   const [mealType, setMealType] = useState<MealType>(preselectedType ?? guessMealType());
   // режим ввода КБЖУ: на 100 г или на всю порцию (по ТЗ)
   const [mode, setMode] = useState<NutritionMode>('100');
+  const [units, setUnits] = useState<NutritionMode>('100');
+  const [saved, setSaved] = useState(false);
   const [manual, setManual] = useState(false);
   const [mName, setMName] = useState('');
   const [mVal, setMVal] = useState<FoodValues>({ kcal: 150, protein: 5, fat: 4, carbs: 20 });
@@ -71,6 +72,7 @@ export default function Add({ onClose, date, preselectedType }: Props) {
   useEffect(() => cancelOFFSearch, []);
 
   const onQuery = (value: string) => {
+    ++offSeq.current;
     setQ(value);
     setOffItems([]);
     setOffFailed(false);
@@ -80,7 +82,7 @@ export default function Add({ onClose, date, preselectedType }: Props) {
       return;
     }
     setOffLoading(true);
-    const seq = ++offSeq.current;
+    const seq = offSeq.current;
     searchOFFDebounced(value, (items, failed) => {
       // игнорируем «устаревшие» ответы, если запрос уже сменился
       if (seq === offSeq.current) {
@@ -102,12 +104,10 @@ export default function Add({ onClose, date, preselectedType }: Props) {
       .filter(Boolean) as FoodItem[];
   }, [meals]);
 
-  const basePer100: FoodValues = selected
-    ? { kcal: selected.kcal, protein: selected.protein, fat: selected.fat, carbs: selected.carbs }
-    : mVal;
-
-  // единая точка пересчёта (src/lib/nutrition.ts) — без дублирования формул в компоненте
-  const totals: FoodValues = computeTotals(basePer100, grams, mode);
+  const source = selected ?? mVal;
+  const sourceUnits = selected ? '100' : units;
+  const totals = convertValues(source, grams, sourceUnits, 'portion');
+  const inputs = convertValues(source, grams, sourceUnits, mode);
 
   const pick = (f: FoodItem) => {
     setSelected(f);
@@ -130,52 +130,39 @@ export default function Add({ onClose, date, preselectedType }: Props) {
     }
     if (!manual && !selected) return;
     const now = new Date();
-    addMeal({
+    if (saved) return;
+    if (Object.values(totals).some(n => !Number.isFinite(n) || n < 0 || n > 100000)) {
+      showToast('Проверь значения КБЖУ');
+      return;
+    }
+    const xp = addMeal({
       foodId: selected?.id ?? 'custom',
       name,
       emoji: selected?.emoji ?? '🍽️',
       grams,
-      kcal: Math.round(totals.kcal),
-      protein: +(totals.protein ?? 0).toFixed(1),
-      fat: +(totals.fat ?? 0).toFixed(1),
-      carbs: +(totals.carbs ?? 0).toFixed(1),
+      ...totals,
       mealType,
       date: targetDate,
       time: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
     });
+    if (xp === null) return;
+    setSaved(true);
     haptic('success');
-    showToast(`Записано: ${name} · ${Math.round(totals.kcal)} ккал. Питомец получил XP! 🎉`);
+    showToast(`Записано: ${name} · ${Math.round(totals.kcal)} ккал${xp ? " · +" + xp + " XP" : ""}`);
     setTimeout(onClose, 700);
-  };
-
-  const switchMode = (next: NutritionMode) => {
-    if (next === mode) return;
-    if (!selected) {
-      // для ручного ввода пересчитываем уже набранные значения
-      const converted = next === 'portion' ? per100ToPortion(mVal, grams) : portionToPer100(mVal, grams);
-      setMVal(converted);
-    }
-    setMode(next);
   };
 
   const setBase = (val: number, key: keyof FoodValues) => {
     if (selected) {
-      // правка значений продукта из справочника — переходим в ручной режим с его данными
-      const cur: FoodValues = { kcal: selected.kcal, protein: selected.protein, fat: selected.fat, carbs: selected.carbs };
-      const shown: FoodValues = mode === 'portion' ? per100ToPortion(cur, grams) : cur;
-      setMVal({ ...shown, [key]: val });
       setManual(true);
       setMName(selected.name);
       setSelected(null);
-    } else {
-      setMVal({ ...mVal, [key]: val });
     }
+    setUnits(mode);
+    setMVal({ ...(selected || units !== mode ? inputs : mVal), [key]: val });
   };
 
   const label = mode === 'portion' ? '/ порция' : '/ 100 г';
-  const inputs: FoodValues = mode === 'portion' && selected
-    ? per100ToPortion({ kcal: selected.kcal, protein: selected.protein, fat: selected.fat, carbs: selected.carbs }, grams)
-    : basePer100;
 
   // -------- Экран выбора продукта --------
   if (!selected && !manual) {
@@ -234,7 +221,7 @@ export default function Add({ onClose, date, preselectedType }: Props) {
           </div>
         )}
 
-        <button className="btn-secondary big" onClick={() => { setManual(true); setMode('100'); }}>
+        <button className="btn-secondary big" onClick={() => { setManual(true); setMode(units); }}>
           ✏️ Ввести блюдо вручную
         </button>
       </div>
@@ -309,7 +296,7 @@ export default function Add({ onClose, date, preselectedType }: Props) {
 
         <label className="field">
           Как вводишь КБЖУ?
-          <select value={mode} onChange={(e) => switchMode(e.target.value as NutritionMode)}>
+          <select value={mode} onChange={(e) => setMode(e.target.value as NutritionMode)}>
             <option value="100">На 100 г продукта</option>
             <option value="portion">На всю порцию</option>
           </select>
@@ -354,7 +341,7 @@ export default function Add({ onClose, date, preselectedType }: Props) {
           <div>У: <b>{(+totals.carbs).toFixed(1)}</b></div>
         </div>
 
-        <button className="btn-primary big" onClick={confirm}>Записать в дневник 🍽️</button>
+        <button className="btn-primary big" disabled={saved} onClick={confirm}>Записать в дневник 🍽️</button>
       </div>
     </div>
   );

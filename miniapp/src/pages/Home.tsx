@@ -4,11 +4,12 @@ import { dailyNorm, todayISO, MEAL_TYPES } from '../lib/types';
 import type { MealType } from '../lib/types';
 import CalorieRing from '../components/CalorieRing';
 import PetSprite from '../components/PetSprite';
-import { levelFromXp, levelTitle, computeMood, moodLabel, moodPhrase } from '../lib/petlogic';
+import { ACHIEVEMENTS, levelFromXp, levelTitle, computeMood, moodLabel, moodPhrase } from '../lib/petlogic';
+import { storageKey } from '../lib/storage';
 import { haptic } from '../lib/telegram';
 
 export default function Home({ onAdd }: { onAdd: () => void }) {
-  const { meals, profile, pet, setPetMoodOnly, kcalByDate, streak, removeMeal, petThePet, checkAchievements } = useStore();
+  const { meals, profile, pet, kcalByDate, streak, removeMeal, petThePet } = useStore();
   const [filter, setFilter] = useState<MealType | 'all'>('all');
   const [toast, setToast] = useState<string | null>(null);
   const [petted, setPetted] = useState(0);
@@ -19,18 +20,25 @@ export default function Home({ onAdd }: { onAdd: () => void }) {
   const entriesToday = meals.filter((m) => m.date === today).length;
   const mood = computeMood(consumed, norm, entriesToday);
 
-  // синхронизируем настроение в стор (для графических индикаторов на других экранах)
   useEffect(() => {
-    if (pet.mood !== mood) setPetMoodOnly({ ...pet, mood });
-    const fresh = checkAchievements();
+    const key = storageKey('shown-achievements');
+    let seen: string[];
+    try {
+      seen = JSON.parse(localStorage.getItem(key) ?? '[]');
+      localStorage.setItem(key, JSON.stringify(pet.achievements ?? []));
+    } catch { return; }
+    const fresh = ACHIEVEMENTS.filter(a => pet.achievements?.includes(a.id) && !seen.includes(a.id)).map(a => a.title);
     if (fresh.length) {
       haptic('success');
       setToast(`🏆 Достижение: ${fresh.join(', ')}`);
-      const t = setTimeout(() => setToast(null), 3500);
-      return () => clearTimeout(t);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [consumed, pet.xp]);
+  }, [pet.achievements]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(timeout);
+  }, [toast]);
 
   const todays = useMemo(
     () =>
@@ -40,7 +48,7 @@ export default function Home({ onAdd }: { onAdd: () => void }) {
     [meals, today, filter],
   );
 
-  const dayMacros = todays.reduce(
+  const dayMacros = meals.filter(m => m.date === today).reduce(
     (acc, m) => ({ p: acc.p + m.protein, f: acc.f + m.fat, c: acc.c + m.carbs }),
     { p: 0, f: 0, c: 0 },
   );

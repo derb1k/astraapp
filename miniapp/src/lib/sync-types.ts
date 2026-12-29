@@ -1,9 +1,45 @@
-/** Типы синхронизации (Этап 7). Дублируют server/src/shared/types.ts для фронта. */
-import type { MealEntry, UserProfile, PetState } from './types';
+import type { MealEntry, PetState, UserProfile } from './types';
+import type { SyncPayload } from '../../server/src/shared/types';
+import { applyPetting, withProgress } from '../../server/src/shared/progress';
 
-export interface SyncPayload {
-  meals: MealEntry[];
-  profile: UserProfile;
-  pet: PetState;
-  savedAt: string;
+export type { SyncPayload };
+export type Change =
+  | { add: MealEntry }
+  | { remove: string }
+  | { profile: Partial<UserProfile> }
+  | { pet: Partial<Pick<PetState, 'name' | 'species'>> }
+  | { day: string; count: number };
+
+export interface Journal {
+  // Previous per-account format lacks a server revision. Never interpret it as a deletion.
+  legacy?: SyncPayload;
+  base: SyncPayload | null;
+  pending: Change[];
+}
+
+type View = SyncPayload & { pet: PetState; profile: UserProfile };
+
+export const defaults: View = {
+  meals: [],
+  profile: { gender: 'm', age: 28, weight: 75, height: 178, activity: 1.375, goal: 'maintain', customGoal: null },
+  pet: { species: 'cat', name: 'Персик', xp: 0, mood: 70, petsCount: 0, achievements: [] },
+  savedAt: '1970-01-01T00:00:00.000Z',
+};
+
+// Replay only explicit edits. A missing meal on this device is never a deletion.
+export function materialize({ base, pending, legacy }: Journal): View {
+  base ??= legacy ?? null;
+  const entries = new Map((base?.meals ?? []).map(m => [m.id, m]));
+  const profile = { ...defaults.profile, ...base?.profile };
+  let pet = { ...defaults.pet, ...base?.pet };
+  for (const change of pending) {
+    if ('add' in change) {
+      if (!entries.has(change.add.id)) entries.set(change.add.id, change.add);
+    } else if ('remove' in change) entries.delete(change.remove);
+    else if ('profile' in change) Object.assign(profile, change.profile);
+    else if ('pet' in change) Object.assign(pet, change.pet);
+    else pet = applyPetting(pet, change.day, change.count);
+  }
+  const meals = [...entries.values()];
+  return { ...(base ?? defaults), meals, profile, pet: withProgress(pet, meals) };
 }
