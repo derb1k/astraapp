@@ -1,6 +1,4 @@
-# 🍎 FoodiePet — Telegram Mini App: дневник питания + виртуальный питомец
-
-MVP-каркас мини-приложения (Этапы 1–6 плана из [/PLAN.md](../PLAN.md)).
+# AstraApp · Telegram Mini App
 
 ## Что уже работает (фронтенд MVP)
 
@@ -11,36 +9,4 @@ MVP-каркас мини-приложения (Этапы 1–6 плана из
 | 📅 Дневник | Календарь месяца (цвет клетки = зелёный/жёлтый/красный % от нормы), график ккал за 14 дней с линией нормы, детали выбранного дня |
 | ⚙️ Профиль | Пол/возраст/вес/рост/активность/цель → суточная норма по Миффлину-Сан Жеору; выбор и имя питомца |
 
-Технические особенности:
-- **Telegram Apps SDK**: `telegram-web-app.js`, `ready()/expand()`, тема Telegram через CSS-переменные (`themeParams`), haptic feedback. Вне Telegram работает как обычное веб-приложение (fallback).
-- Данные пока в `localStorage` (модуль `src/lib/store.ts` изолирован — на Этапе 7 меняется только он, интерфейсы остаются).
-
-## Запуск
-
-```bash
-cd miniapp
-npm install
-npm run dev      # http://localhost:5173 — тест в браузере / https://tmsdk.org/#/tools (webAppMock)
-npm run build    # прод-сборка в dist/
-```
-
-## Структура
-
-```
-miniapp/
-├── index.html          # + telegram-web-app.js
-├── src/
-│   ├── main.tsx        # вход, initTelegram()
-│   ├── App.tsx         # таб-навигация
-│   ├── pages/          # Home / Add / Calendar / Profile
-│   ├── components/     # CalorieRing
-│   ├── lib/            # types, store (хранилище), pet (логика питомца), telegram (SDK)
-│   └── data/foods.ts   # справочник продуктов (заменит backend на Этапе 7)
-└── server/             # backend (Этап 7): Node.js + Fastify + Prisma + PostgreSQL
-```
-
-## Дальше по плану
-- **Этап 7**: backend (auth по подписи initData, API, база продуктов USDA + русские блюда)
-- **Этап 8**: спрайты/Lottie-анимации питомца, формула настроения от рациона
-- **Этап 9**: тест в Telegram через реального бота
-- **Этап 10**: деплой на HTTPS-домен + @BotFather `/newapp`
+Клиент и API используют общие типы и правила из `server/src/shared`. Команды установки, тесты, правила переноса дневника и ограничения описаны в [основном README](../README.md).
