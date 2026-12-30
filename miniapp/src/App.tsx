@@ -1,104 +1,169 @@
-import { useSyncExternalStore, useState } from 'react';
+import { useEffect, useSyncExternalStore, useState } from 'react';
 import Home from './pages/Home';
-import Add from './pages/Add';
+import Add, { type AddTarget } from './pages/Add';
 import Diary from './pages/Diary';
 import Pets from './pages/Pets';
 import Stats from './pages/Stats';
 import Achievements from './pages/Achievements';
 import Profile from './pages/Profile';
+import { Icon } from './components/Icon';
 import { useTheme } from './lib/theme';
 import { getSyncStatus, onSyncStatus } from './lib/api';
 import { retryPush } from './lib/store';
-import type { MealType } from './lib/types';
+import { todayISO } from './lib/types';
+import { LanguageContext, languageKey, loadLanguage, useLocale, type Language } from './lib/locale';
 
-type Tab = 'home' | 'add' | 'diary' | 'pets' | 'stats' | 'profile';
-
-const TABS: { id: Tab; icon: string; label: string }[] = [
-  { id: 'home', icon: '⌂', label: 'Главная' },
-  { id: 'diary', icon: '▤', label: 'Дневник' },
-  { id: 'pets', icon: '🐾', label: 'Питомцы' },
-  { id: 'stats', icon: '📊', label: 'Статистика' },
-  { id: 'profile', icon: '⚙', label: 'Профиль' },
-];
-
-interface AddTarget {
-  date?: string;
-  mealType?: MealType;
-  /** куда вернуться после добавления */
-  from: Tab;
-}
+const tabs = ['home', 'diary', 'pets', 'stats'] as const;
+type Tab = (typeof tabs)[number] | 'profile' | 'achievements';
 
 export default function App() {
-  useTheme(); // применяет сохранённую тему (светлая/тёмная/пользовательская); редактируется в Профиле
-  const [tab, setTab] = useState<Tab>('home');
-  const [achievementsOpen, setAchievementsOpen] = useState(false);
-  const [ addTarget, setAddTarget ] = useState<AddTarget | null>(null);
-
-  if (achievementsOpen) {
-    return (
-      <div className="app">
-        <div className="content">
-          <Achievements onBack={() => setAchievementsOpen(false)} />
-        </div>
-      </div>
-    );
-  }
-
-  const openAdd = (t: AddTarget) => {
-    setAddTarget(t);
-    setTab('add');
-  };
-
-  const closeAdd = () => {
-    const back = addTarget?.from ?? 'home';
-    setAddTarget(null);
-    setTab(back);
-  };
-
+  const [language, setLanguage] = useState(loadLanguage);
+  useEffect(() => {
+    document.documentElement.lang = language;
+    document.title = language === 'ru' ? 'FoodiePet — дневник питания' : 'FoodiePet — Food diary';
+    try {
+      localStorage.setItem(languageKey, language);
+    } catch {
+      /* optional preference */
+    }
+  }, [language]);
   return (
-    <div className="app">
-      <SyncBadge />
-      <div className="content">
-        {tab === 'home' && <Home onAdd={() => openAdd({ from: 'home' })} />}
-        {tab === 'add' && <Add onClose={closeAdd} date={addTarget?.date} preselectedType={addTarget?.mealType} />}
-        {tab === 'diary' && <Diary onAdd={(date) => openAdd({ date, from: 'diary' })} />}
-        {tab === 'pets' && <Pets />}
-        {tab === 'stats' && <Stats onAchievements={() => setAchievementsOpen(true)} />}
-        {tab === 'profile' && <Profile />}
-      </div>
-      <nav className="tabbar">
-        {TABS.map((t) => (
-          <button key={t.id} className={tab === t.id ? 'tab active' : 'tab'} onClick={() => setTab(t.id)}>
-            <span className="tab-icon">{t.icon}</span>
-            <span className="tab-label">{t.label}</span>
-          </button>
-        ))}
-      </nav>
-    </div>
+    <LanguageContext.Provider value={language}>
+      <Shell onLanguage={setLanguage} />
+    </LanguageContext.Provider>
   );
 }
 
-/** Видимый статус синхронизации (P1-аудит): показываем только проблемы + кнопка повтора */
+function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
+  const [theme, setTheme] = useTheme();
+  const [tab, setTab] = useState<Tab>('home');
+  const [editor, setEditor] = useState<AddTarget | null>(null);
+  const [toast, setToast] = useState('');
+  const [today, setToday] = useState(() => todayISO());
+  const { t, dateLabel } = useLocale();
+  const titles = {
+    home: t('Главная', 'Home'),
+    diary: t('Дневник', 'Diary'),
+    pets: t('Питомцы', 'Pets'),
+    stats: t('Статистика', 'Stats'),
+    profile: t('Профиль', 'Profile'),
+    achievements: t('Достижения', 'Achievements'),
+  };
+  useEffect(() => {
+    const tick = () => setToday(todayISO());
+    const timer = setInterval(tick, 30000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = setTimeout(() => setToast(''), 2700);
+    return () => clearTimeout(timeout);
+  }, [toast]);
+  const go = (next: Tab) => {
+    setTab(next);
+    setToast('');
+    window.scrollTo(0, 0);
+  };
+  return (
+    <>
+      <header>
+        <button className="logo" onClick={() => go('home')}>
+          <Icon name="paw" size={34} />
+          <span>
+            Foodie<span>Pet</span>
+          </span>
+        </button>
+        <nav className="glass">
+          {tabs.map((id) => (
+            <button key={id} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}>
+              <Icon name={id === 'diary' ? 'book' : id === 'pets' ? 'paw' : id} />
+              {titles[id]}
+            </button>
+          ))}
+        </nav>
+        <div className="tools">
+          <button
+            className="circle glass"
+            aria-label={theme.mode === 'dark' ? t('Светлая тема', 'Light mode') : t('Тёмная тема', 'Dark mode')}
+            onClick={() => setTheme({ mode: theme.mode === 'dark' ? 'light' : 'dark' })}
+          >
+            <Icon name={theme.mode === 'dark' ? 'sun' : 'moon'} />
+          </button>
+          <button
+            className="circle glass"
+            onClick={() => go('profile')}
+            aria-current={tab === 'profile' ? 'page' : undefined}
+          >
+            <Icon name="profile" size={23} />
+            <span className="sr">{titles.profile}</span>
+          </button>
+        </div>
+      </header>
+      <SyncBadge />
+      <main>
+        <div className={'heading ' + (tab === 'home' ? 'today' : '')}>
+          <h1>{tab === 'home' ? t('Сегодня', 'Today') : titles[tab]}</h1>
+          {tab === 'home' && (
+            <span>
+              <Icon name="calendar" size={19} />
+              {dateLabel(new Date(today + 'T12:00:00'))}
+            </span>
+          )}
+        </div>
+        {tab === 'home' && (
+          <Home
+            today={today}
+            open={setEditor}
+            onDiary={() => go('diary')}
+            onPets={() => go('pets')}
+            notify={setToast}
+          />
+        )}
+        {tab === 'diary' && <Diary today={today} open={setEditor} />}
+        {tab === 'stats' && <Stats today={today} onAchievements={() => go('achievements')} />}
+        {tab === 'achievements' && <Achievements onBack={() => go('stats')} />}
+        {tab === 'pets' && <Pets />}
+        {tab === 'profile' && <Profile theme={theme} setTheme={setTheme} onLanguage={onLanguage} />}
+      </main>
+      <div role="status" id="toast" className={toast ? 'show' : ''}>
+        {toast}
+      </div>
+      {editor && (
+        <Add
+          target={editor}
+          onClose={(msg) => {
+            setEditor(null);
+            if (msg) setToast(msg);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
 function SyncBadge() {
   const st = useSyncExternalStore(onSyncStatus, getSyncStatus);
-  if (st === 'storage-error') return <div role="alert">Записи не сохранены. Проверь свободное место и доступ к хранилищу. Не очищай данные приложения.</div>;
+  const { t } = useLocale();
+  if (st === 'storage-error')
+    return (
+      <div className="sync" role="alert">
+        {t(
+          'Не удалось сохранить данные. Проверь свободное место и доступ к хранилищу. Не очищай данные приложения.',
+          'Unable to save. Check free space and storage permissions. Keep your app data.',
+        )}
+      </div>
+    );
   if (st !== 'offline' && st !== 'error') return null;
   return (
-    <div
-      style={{
-        position: 'sticky', top: 0, zIndex: 30, display: 'flex', alignItems: 'center',
-        gap: 8, padding: '6px 12px', fontSize: 12,
-        background: st === 'offline' ? 'rgba(255,159,10,.15)' : 'rgba(255,69,58,.12)',
-        color: st === 'offline' ? '#b26a00' : '#c0392b',
-      }}
-    >
-      <span>{st === 'offline' ? '📴 Нет связи — данные сохраняются на устройстве' : '⚠️ Не удалось синхронизировать'}</span>
-      <button
-        style={{ marginLeft: 'auto', border: 'none', background: 'transparent', textDecoration: 'underline', cursor: 'pointer', fontSize: 12 }}
-        onClick={() => retryPush()}
-      >
-        Повторить
-      </button>
+    <div role="status" className="sync">
+      {st === 'offline'
+        ? t('Нет связи. Записи хранятся на устройстве.', 'Offline. Entries are stored on this device.')
+        : t('Не удалось синхронизировать', 'Could not sync')}
+      <button onClick={() => retryPush()}>{t('Повторить', 'Retry')}</button>
     </div>
   );
 }

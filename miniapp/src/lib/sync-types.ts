@@ -5,6 +5,7 @@ import { applyPetting, withProgress } from '../../server/src/shared/progress';
 export type { SyncPayload };
 export type Change =
   | { add: MealEntry }
+  | { update: MealEntry }
   | { remove: string }
   | { profile: Partial<UserProfile> }
   | { pet: Partial<Pick<PetState, 'name' | 'species'>> }
@@ -35,6 +36,9 @@ export function materialize({ base, pending, legacy }: Journal): View {
   for (const change of pending) {
     if ('add' in change) {
       if (!entries.has(change.add.id)) entries.set(change.add.id, change.add);
+    } else if ('update' in change) {
+      // Replaying an offline correction must never recreate a deleted meal.
+      if (entries.has(change.update.id)) entries.set(change.update.id, change.update);
     } else if ('remove' in change) entries.delete(change.remove);
     else if ('profile' in change) Object.assign(profile, change.profile);
     else if ('pet' in change) Object.assign(pet, change.pet);

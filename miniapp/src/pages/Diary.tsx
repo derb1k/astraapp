@@ -1,101 +1,87 @@
 import { useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
-import { dailyNorm, MEAL_TYPES, todayISO } from '../lib/types';
+import { dailyNorm, todayISO } from '../lib/types';
+import { useLocale } from '../lib/locale';
+import { Meals } from '../components/Meals';
+import { Icon } from '../components/Icon';
+import type { AddTarget } from './Add';
 
-const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
-const WEEKDAYS = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
-
-function iso(y: number, m: number, d: number) {
-  return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-}
-
-export default function Diary({ onAdd }: { onAdd: (date: string) => void }) {
-  const { meals, profile, removeMeal } = useStore();
-  const now = new Date();
-  const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
-  const [selectedDate, setSelectedDate] = useState<string>(todayISO());
-
+export default function Diary({ today, open }: { today: string; open: (target: AddTarget) => void }) {
+  const { meals, profile } = useStore();
+  const { t, dateLabel, kcal } = useLocale();
+  const [selected, setSelected] = useState(today);
+  const day = new Date(selected + 'T12:00:00');
+  const month = day.getMonth(),
+    year = day.getFullYear();
+  const first = new Date(year, month, 1);
+  const start = (first.getDay() + 6) % 7;
+  const count = new Date(year, month + 1, 0).getDate();
+  const jump = (n: number) => setSelected(todayISO(new Date(year, month + n, 1)));
+  const entries = meals.filter((m) => m.date === selected);
   const norm = dailyNorm(profile);
-
-  // калории по датам за месяц (memo)
-  const byDate = useMemo(() => {
-    const map: Record<string, number> = {};
-    meals.forEach((me) => { map[me.date] = (map[me.date] ?? 0) + me.kcal; });
+  const byDay = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of meals) map.set(m.date, (map.get(m.date) ?? 0) + m.kcal);
     return map;
   }, [meals]);
-
-  const firstDay = new Date(ym.y, ym.m, 1);
-  const startWd = (firstDay.getDay() + 6) % 7; // Пн=0
-  const daysInMonth = new Date(ym.y, ym.m + 1, 0).getDate();
-  const cells: (number | null)[] = [
-    ...Array(startWd).fill(null),
-    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
-  ];
-
-  const dayColor = (kcal: number) => {
-    if (!kcal) return 'transparent';
-    const p = kcal / norm;
-    if (p > 1.05) return '#ff4d4f';
-    if (p > 0.85) return '#ffa726';
-    return '#4cd964';
-  };
-
-  const prevMonth = () => setYm(({ y, m }) => (m === 0 ? { y: y - 1, m: 11 } : { y, m: m - 1 }));
-  const nextMonth = () => setYm(({ y, m }) => (m === 11 ? { y: y + 1, m: 0 } : { y, m: m + 1 }));
-
-  const selMeals = meals.filter((mm) => mm.date === selectedDate).sort((a, b) => a.time.localeCompare(b.time));
-  const selKcal = selMeals.reduce((s, mm) => s + mm.kcal, 0);
-
-
   return (
-    <div className="page">
-      <div className="card">
-        <div className="cal-head">
-          <button onClick={prevMonth}>‹</button>
-          <b>{MONTHS[ym.m]} {ym.y}</b>
-          <button onClick={nextMonth}>›</button>
+    <div className="layout diary">
+      <section className="card">
+        <div className="line">
+          <button
+            className="circle prev"
+            aria-label={t('Предыдущий месяц', 'Previous month')}
+            onClick={() => jump(-1)}
+          >
+            <Icon name="right" />
+          </button>
+          <h2>{dateLabel(first, { month: 'long', year: 'numeric' })}</h2>
+          <button className="circle" aria-label={t('Следующий месяц', 'Next month')} onClick={() => jump(1)}>
+            <Icon name="right" />
+          </button>
         </div>
-        <div className="cal-grid weekdays">{WEEKDAYS.map((w) => <div key={w}>{w}</div>)}</div>
-        <div className="cal-grid">
-          {cells.map((d, i) => {
-            if (d === null) return <div key={i} className="cal-cell empty-cell" />;
-            const key = iso(ym.y, ym.m, d);
-            const kcal = byDate[key] ?? 0;
-            const isToday = key === todayISO();
-            const isSel = key === selectedDate;
+        <div className="calendar">
+          {Array.from({ length: 7 }, (_, i) => (
+            <small key={i}>{dateLabel(new Date(2024, 0, i + 1), { weekday: 'short' })}</small>
+          ))}
+          {Array.from({ length: count }, (_, i) => {
+            const key = todayISO(new Date(year, month, i + 1));
+            const value = byDay.get(key);
             return (
-              <div
-                key={i}
-                className={`cal-cell${isSel ? ' sel' : ''}${isToday ? ' today' : ''}`}
-                style={{ background: dayColor(kcal) }}
-                onClick={() => setSelectedDate(key)}
+              <button
+                key={key}
+                aria-label={key}
+                aria-current={key === today ? 'date' : undefined}
+                aria-pressed={key === selected}
+                onClick={() => setSelected(key)}
+                style={i === 0 ? { gridColumnStart: start + 1 } : undefined}
+                className={value === undefined ? '' : value > norm ? 'above' : 'logged'}
               >
-                <span>{d}</span>
-                {kcal > 0 && <small>{kcal}</small>}
-              </div>
+                {i + 1}
+                {value !== undefined && <small>{Math.round(value)}</small>}
+              </button>
             );
           })}
         </div>
-      </div>
-
-      {/* День */}
-      <div className="card">
-        <div className="section-title">🗓 {selectedDate.split('-').reverse().join('.')} — {selKcal} ккал</div>
-        {selMeals.length === 0 && <div className="empty">В этот день записей нет</div>}
-        {selMeals.map((m) => (
-          <div key={m.id} className="meal-row">
-            <div className="meal-emoji">{m.emoji}</div>
-            <div className="meal-main">
-              <div className="meal-name">{m.name}</div>
-
-              <div className="meal-sub">{m.time} · {MEAL_TYPES[m.mealType].label} · {m.grams} г</div>
-            </div>
-            <div className="meal-kcal">{m.kcal}<small> ккал</small></div>
-            <button className="meal-del" onClick={() => removeMeal(m.id)}>✕</button>
-          </div>
-        ))}
-        <button className="btn-secondary big" onClick={() => onAdd(selectedDate)}>＋ Добавить запись в этот день</button>
-      </div>
+        <div className="line legend">
+          <small>
+            {t('Цель', 'Goal')} · {norm} {kcal}
+          </small>
+          <button className="link" onClick={() => setSelected(today)}>
+            {t('Сегодня', 'Today')}
+          </button>
+        </div>
+      </section>
+      <section className="card">
+        <h2>
+          {dateLabel(day)} · {Math.round(byDay.get(selected) ?? 0)} {kcal}
+        </h2>
+        <button className="primary" onClick={() => open({ date: selected })}>
+          <Icon name="plus" />
+          {t('Добавить еду', 'Add food')}
+        </button>
+        <Meals entries={entries} open={open} />
+      </section>
     </div>
   );
 }

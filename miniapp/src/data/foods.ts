@@ -1,9 +1,5 @@
 import type { FoodItem } from '../lib/types';
 
-/**
- * Стартовый справочник продуктов (на 100 г).
- * В Этапе 7 будет заменён на поиск через backend (PostgreSQL + USDA/локальная база).
- */
 export const FOODS: FoodItem[] = [
   // Каши, хлеб, гарниры
   { id: 'oatmeal', name: 'Овсяная каша на воде', emoji: '🥣', category: 'Гарниры', kcal: 88, protein: 3, fat: 1.7, carbs: 15, defaultPortion: 250 },
@@ -67,8 +63,72 @@ export const FOODS: FoodItem[] = [
   { id: 'latte-sugar', name: 'Латте с сахаром', emoji: '☕', category: 'Напитки', kcal: 58, protein: 2.4, fat: 2.1, carbs: 7.4, defaultPortion: 300 },
 ];
 
+const english: Record<string,string> = {
+  'oatmeal': 'Oatmeal with water',
+  'oatmeal-milk': 'Oatmeal with milk',
+  'buckwheat': 'Buckwheat porridge',
+  'rice': 'Boiled rice',
+  'pasta': 'Cooked pasta',
+  'potato-boiled': 'Boiled potatoes',
+  'mashed-potato': 'Mashed potatoes',
+  'bread-r': 'Rye bread',
+  'bread-w': 'White bread',
+  'toast-butter': 'Buttered toast',
+  'chicken-breast': 'Boiled chicken breast',
+  'chicken-fried': 'Fried chicken',
+  'beef': 'Boiled beef',
+  'pork': 'Fried pork',
+  'cutlet': 'Meat patty',
+  'salmon': 'Salmon',
+  'cod': 'Cod',
+  'tuna-can': 'Canned tuna',
+  'egg': 'Chicken egg',
+  'omelet': 'Omelette',
+  'cottage-cheese': 'Cottage cheese 5%',
+  'kefir': 'Kefir 1%',
+  'milk': 'Milk 2.5%',
+  'yogurt': 'Plain yogurt 2%',
+  'cheese': 'Russian cheese',
+  'borscht': 'Borscht',
+  'chicken-soup': 'Chicken noodle soup',
+  'caesar': 'Caesar salad',
+  'vc-salad': 'Cucumber and tomato salad',
+  'olivier': 'Olivier salad',
+  'cucumber': 'Cucumber',
+  'tomato': 'Tomato',
+  'banana': 'Banana',
+  'apple': 'Apple',
+  'orange': 'Orange',
+  'chocolate': 'Milk chocolate',
+  'cookie': 'Oatmeal cookie',
+  'nuts': 'Walnuts',
+  'almonds': 'Almonds',
+  'popcorn': 'Popcorn',
+  'chips': 'Potato chips',
+  'pizza': 'Margherita pizza',
+  'burger': 'Hamburger',
+  'fries': 'French fries',
+  'sushi-roll': 'Philadelphia salmon roll',
+  'cola': 'Cola',
+  'juice': 'Apple juice',
+  'coffee-milk': 'Unsweetened cappuccino',
+  'latte-sugar': 'Latte with sugar',
+};
+
+const categories:Record<string,string> = {
+  Белок:'Protein', Гарниры:'Sides', Молочное:'Dairy', Мясо:'Meat', Напитки:'Drinks',
+  Овощи:'Vegetables', Орехи:'Nuts', Перекус:'Snacks', Рыба:'Fish', Салаты:'Salads',
+  Сладкое:'Sweets', Супы:'Soups', Фастфуд:'Fast food', Фрукты:'Fruit', Хлеб:'Bread'
+};
+
+export const foodById = new Map(FOODS.map(f => [f.id,f]));
+export function foodLabel(id:string, name:string, lang:string) {
+  return lang==='en' && foodById.get(id)?.name===name ? english[id] ?? name : name;
+}
+
 export function searchFoods(q: string): FoodItem[] {
   const s = q.trim().toLowerCase();
   if (!s) return FOODS;
-  return FOODS.filter((f) => f.name.toLowerCase().includes(s) || f.category.toLowerCase().includes(s));
+  return FOODS.filter(f=>[f.name,f.category,english[f.id],categories[f.category]]
+    .some(term=>term?.toLowerCase().includes(s)));
 }

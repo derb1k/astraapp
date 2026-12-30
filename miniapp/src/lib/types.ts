@@ -31,8 +31,7 @@ export function macroNorm(p: UserProfile): { protein: number; fat: number; carbs
   return { protein, fat, carbs };
 }
 
-export function todayISO(): string {
-  const d = new Date();
+export function todayISO(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
     d.getDate(),
   ).padStart(2, '0')}`;

@@ -3,12 +3,12 @@ import type { PetState } from './types';
 export { isSpeciesUnlocked, levelFromXp } from '../../server/src/shared/progress';
 
 export const ACHIEVEMENTS = [
-  { id: 'first', emoji: '🐣', title: 'Первые шаги', desc: 'Первая запись еды' },
-  { id: 'd3', emoji: '🌱', title: 'Начало пути', desc: '3 дня ведения дневника' },
-  { id: 's7', emoji: '🔥', title: 'Постоянство', desc: '7 дней подряд без пропусков' },
-  { id: 'm30', emoji: '🏅', title: 'Месяц заботы', desc: '30 дней активности' },
-  { id: 'petter', emoji: '🤲', title: 'Заботливый хозяин', desc: 'Погладь питомца 10 раз' },
-  { id: 'full', emoji: '📋', title: 'Полный дневник', desc: 'Все 4 приёма пищи за день' },
+  { id: 'first', enTitle: 'First steps', enDesc: 'Log your first meal', emoji: '🐣', title: 'Первые шаги', desc: 'Первая запись еды' },
+  { id: 'd3', enTitle: 'Getting started', enDesc: 'Log meals on 3 days', emoji: '🌱', title: 'Начало пути', desc: '3 дня ведения дневника' },
+  { id: 's7', enTitle: 'Consistency', enDesc: 'Log meals 7 days in a row', emoji: '🔥', title: 'Постоянство', desc: '7 дней подряд без пропусков' },
+  { id: 'm30', enTitle: 'A month of care', enDesc: 'Log meals on 30 days', emoji: '🏅', title: 'Месяц заботы', desc: '30 дней активности' },
+  { id: 'petter', enTitle: 'A caring friend', enDesc: 'Pet your companion 10 times', emoji: '🤲', title: 'Заботливый хозяин', desc: 'Погладь питомца 10 раз' },
+  { id: 'full', enTitle: 'Full diary', enDesc: 'Log all 4 meal types in one day', emoji: '📋', title: 'Полный дневник', desc: 'Все 4 приёма пищи за день' },
 ];
 
 export const LEVEL_TITLES = ['Малыш', 'Юниор', 'Взрослый', 'Чемпион', 'Легенда'];

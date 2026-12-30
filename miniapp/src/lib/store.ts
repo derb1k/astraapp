@@ -119,14 +119,15 @@ export function hasLegacyMeals() {
     && !localStorage.getItem(legacyOwner);
 }
 
-export function importLegacyMeals() {
-  if (!hasLegacyMeals() || !window.confirm('Перенести записи старого дневника в текущий аккаунт? Подтверди, что это твои записи.')) return;
+export function importLegacyMeals(lang='ru') {
+  const prompt = lang==='en' ? 'Import the old diary into this account? Confirm these are your own entries.' : 'Перенести записи старого дневника в текущий аккаунт? Подтверди, что это твои записи.';
+  if (!hasLegacyMeals() || !window.confirm(prompt)) return;
   try {
     const meals = readOld<MealEntry[]>('fp_meals', []);
     if (!Array.isArray(meals) || meals.some(m => !m?.id || !m.date || !m.time)) throw new Error();
     if (edit(...meals.map(add => ({ add })))) localStorage.setItem(legacyOwner, currentUid());
   } catch {
-    window.alert('Не удалось прочитать старый дневник. Исходные данные сохранены.');
+    window.alert(lang==='en' ? 'Could not read the diary. The original data is safe.' : 'Не удалось прочитать старый дневник. Исходные данные сохранены.');
   }
 }
 
@@ -145,6 +146,7 @@ export function useStore() {
     return view.pet.xp - before;
   };
   const removeMeal = (id: string) => edit({ remove: id });
+  const updateMeal = (update: MealEntry) => view.meals.some(m => m.id === update.id) && edit({ update });
   const setProfile = (next: UserProfile) => {
     const patch = Object.fromEntries(Object.entries(next).filter(([k,v]) => profile[k as keyof UserProfile] !== v));
     if (Object.keys(patch).length) edit({ profile: patch });
@@ -160,5 +162,5 @@ export function useStore() {
     return count <= DAILY_PETS && edit({ day, count });
   };
   const kcalByDate = (date: string) => meals.reduce((sum,m) => sum + (m.date === date ? m.kcal : 0), 0);
-  return { meals, profile, pet, addMeal, removeMeal, setProfile, setPet, petThePet, kcalByDate, streak: () => streakDays(meals) };
+  return { meals, profile, pet, addMeal, updateMeal, removeMeal, setProfile, setPet, petThePet, kcalByDate, streak: () => streakDays(meals) };
 }

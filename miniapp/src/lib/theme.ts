@@ -54,7 +54,8 @@ function luminance(hex: string): number {
 
 export function applyTheme(t: ThemeSettings) {
   const root = document.documentElement;
-  root.dataset.theme = t.mode === 'dark' ? 'dark' : 'light';
+  root.dataset.theme = t.mode;
+  root.classList.toggle('dark',t.mode==='dark' || (t.mode==='custom' && luminance(t.surface)<0.45));
   if (t.mode === 'custom') {
     const primary = hexValid(t.primary) ? t.primary : DEFAULT_THEME.primary;
     const bg = hexValid(t.background) ? t.background : DEFAULT_THEME.background;
@@ -63,13 +64,13 @@ export function applyTheme(t: ThemeSettings) {
     root.style.setProperty('--brand-bg', bg);
     root.style.setProperty('--brand-card', surface);
     root.style.setProperty('--brand-text', luminance(bg) < 0.45 ? '#edf1ed' : '#26352c');
-    root.style.setProperty('--brand-muted', luminance(bg) < 0.45 ? '#a6b1a8' : '#7b857b');
+    root.style.setProperty('--on-primary', luminance(primary) < 0.58 ? '#fff' : '#18302b');
   } else {
-    ['--brand-primary', '--brand-bg', '--brand-card', '--brand-text', '--brand-muted'].forEach((v) =>
+    ['--brand-primary', '--brand-bg', '--brand-card', '--brand-text', '--on-primary'].forEach((v) =>
       root.style.removeProperty(v),
     );
   }
-  localStorage.setItem(KEY, JSON.stringify(t));
+  try { localStorage.setItem(KEY, JSON.stringify(t)); } catch { /* Keep theme in memory. */ }
   window.dispatchEvent(new Event('fp-theme-changed'));
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { convertValues } from '../src/lib/nutrition';
+import { convertValues, portionSource } from '../src/lib/nutrition';
 import { searchFoods } from '../src/data/foods';
 import { applyPetting, isSpeciesUnlocked, levelFromXp, withProgress } from '../server/src/shared/progress';
 import { defaults, materialize, type Journal } from '../src/lib/sync-types';
@@ -120,5 +120,22 @@ describe('sync', () => {
     await expect(run()).rejects.toThrow();
     expect(pull).toHaveBeenCalledTimes(3);
     expect(journal.pending).toHaveLength(1);
+  });
+});
+
+describe('meal corrections', () => {
+  it('scales from the catalog without amplifying rounding errors on a tiny portion', () => {
+    const small = {...meal, grams:3, ...convertValues(food,3,'100','portion')};
+    expect(convertValues(portionSource(small,food),200,'100','portion'))
+      .toEqual({kcal:220,protein:8.4,fat:2.2,carbs:42.6});
+  });
+  it('preserves historical values if the catalog changes', () => {
+    expect(convertValues(portionSource({...meal,kcal:135},food),200,'100','portion').kcal).toBe(270);
+  });
+  it('applies queued edits once, and never revives a deleted meal', () => {
+    const updated = {...meal,grams:200,kcal:220};
+    const journal = {base:{...defaults, meals:[meal]},pending:[{update:updated},{update:updated}]};
+    expect(materialize(journal).meals).toEqual([updated]);
+    expect(materialize({...journal,base:defaults}).meals).toEqual([]);
   });
 });

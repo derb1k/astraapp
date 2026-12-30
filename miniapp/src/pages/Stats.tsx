@@ -1,97 +1,104 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useStore } from '../lib/store';
-import { dailyNorm } from '../lib/types';
+import { dailyNorm, todayISO } from '../lib/types';
+import { useLocale } from '../lib/locale';
+import { Icon } from '../components/Icon';
 
-const MONTHS = ['Январь','Февраль','Март','Апрель','Май','Июнь','Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь'];
-
-function iso(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-}
-
-export default function Stats({ onAchievements }: { onAchievements?: () => void }) {
+export default function Stats({ today, onAchievements }: { today: string; onAchievements: () => void }) {
   const { meals, profile } = useStore();
-  const [days, setDays] = useState<7 | 14 | 30>(14);
+  const { t, dateLabel, kcal, unit, macroLabels, dayCount } = useLocale();
+  const [days, setDays] = useState(7);
+  const [selected, setSelected] = useState(today);
   const norm = dailyNorm(profile);
-
-  const byDate = useMemo(() => {
-    const map: Record<string, { kcal: number; p: number; f: number; c: number }> = {};
-    meals.forEach((m) => {
-      const e = (map[m.date] ??= { kcal: 0, p: 0, f: 0, c: 0 });
-      e.kcal += m.kcal; e.p += m.protein; e.f += m.fat; e.c += m.carbs;
-    });
-    return map;
-  }, [meals]);
-
-  const series = useMemo(() => {
-    const arr: { date: string; kcal: number }[] = [];
-    for (let i = days - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setDate(d.getDate() - i);
-      const key = iso(d);
-      arr.push({ date: key, kcal: byDate[key]?.kcal ?? 0 });
-    }
-    return arr;
-  }, [byDate, days]);
-
-  const nonEmpty = series.filter((s) => s.kcal > 0);
-  const avgKcal = nonEmpty.length ? Math.round(nonEmpty.reduce((s, x) => s + x.kcal, 0) / nonEmpty.length) : 0;
-  const sumMacros = nonEmpty.map((s) => byDate[s.date]).reduce((a, b) => ({ p: a.p + (b?.p ?? 0), f: a.f + (b?.f ?? 0), c: a.c + (b?.c ?? 0) }), { p: 0, f: 0, c: 0 });
-  const n = Math.max(1, nonEmpty.length);
-  const maxChart = Math.max(norm, ...series.map((s) => s.kcal), 1);
-
-  const dayColor = (kcal: number) => {
-    if (!kcal) return 'var(--tg-card)';
-    const p = kcal / norm;
-    if (p > 1.05) return '#ff4d4f';
-    if (p > 0.85) return '#ffa726';
-    return '#4cd964';
-  };
-
-  const now = new Date();
-
+  const series = Array.from({ length: days }, (_, i) => {
+    const date = new Date(today + 'T12:00:00');
+    date.setDate(date.getDate() + 1 + i - days);
+    return { date, key: todayISO(date), value: 0 };
+  });
+  const byDate = new Map(series.map((d) => [d.key, d]));
+  const logged = new Set<string>();
+  const totals = { protein: 0, fat: 0, carbs: 0 };
+  let sum = 0;
+  for (const m of meals) {
+    const d = byDate.get(m.date);
+    if (!d) continue;
+    logged.add(m.date);
+    d.value += m.kcal;
+    sum += m.kcal;
+    totals.protein += m.protein;
+    totals.fat += m.fat;
+    totals.carbs += m.carbs;
+  }
+  const max = Math.max(norm, ...series.map((d) => d.value), 1) * 1.05;
+  const current = byDate.get(selected) ?? series[days - 1];
+  const average = (total: number) => Math.round(total / Math.max(1, logged.size));
   return (
-    <div className="page">
-      <div className="card">
-        <div className="section-title-left">📊 Статистика</div>
-        <div className="small-text muted">{MONTHS[now.getMonth()]} {now.getFullYear()} · небольшие шаги складываются в привычку</div>
-        <div className="chips" style={{ marginTop: 10 }}>
-          {([7, 14, 30] as const).map((d) => (
-            <button key={d} className={days === d ? 'chip active' : 'chip'} onClick={() => setDays(d)}>{d} дней</button>
+    <div className="layout">
+      <section className="card">
+        <h2>{t('Калории по дням', 'Calories by day')}</h2>
+        <div className="choices">
+          {[7, 14, 30].map((n) => (
+            <button
+              key={n}
+              className="chip"
+              aria-pressed={days === n}
+              onClick={() => {
+                setDays(n);
+                setSelected(today);
+              }}
+            >
+              {dayCount(n)}
+            </button>
           ))}
         </div>
-        <div className="stats-grid">
-          <div className="stat"><b>{avgKcal}</b><small>среднее ккал/день</small></div>
-          <div className="stat"><b>{Math.round(sumMacros.p / n)} г</b><small>средний белок</small></div>
-          <div className="stat"><b>{nonEmpty.length}</b><small>дней с записями</small></div>
-        </div>
-      </div>
-
-      <div className="card">
-        <div className="section-title-left">Калории по дням</div>
         <div className="chart">
-          {series.map((c) => (
-            <div key={c.date} className="bar-wrap" title={`${c.date.split('-').reverse().join('.')} : ${c.kcal} ккал`}>
-              <div className="bar" style={{ height: `${(c.kcal / maxChart) * 100}%`, background: dayColor(c.kcal) }} />
-              <small>{days <= 14 ? c.date.slice(-2) : c.date.slice(8, 10)}</small>
-            </div>
+          <div className="goal-line" style={{ bottom: (norm / max) * 100 + '%' }} />
+          {series.map((d, i) => (
+            <button
+              key={d.key}
+              aria-label={dateLabel(d.date) + ' · ' + d.value + ' ' + kcal}
+              aria-pressed={current.key === d.key}
+              onClick={() => setSelected(d.key)}
+            >
+              <i style={{ height: (d.value / max) * 100 + '%' }} />
+              <small>{i % (days === 7 ? 1 : days === 14 ? 2 : 5) === 0 ? d.date.getDate() : ''}</small>
+            </button>
           ))}
-          <div className="norm-line" style={{ bottom: `${(norm / maxChart) * 100}%` }}>цель {norm}</div>
         </div>
-        <div className="small-text muted legend">● Потреблено &nbsp; — Цель {norm} ккал</div>
-      </div>
-
-      <div className="card">
-        <div className="section-title-left">Достижения</div>
-        <button className="btn-primary" onClick={onAchievements}>🏆 Открыть достижения и уровни</button>
-      </div>
-
-      <div className="card">
-        <div className="section-title-left">Среднее БЖУ за период</div>
-        <div className="macros">
-          <span>Б <b>{Math.round(sumMacros.p / n)} г</b></span>
-          <span>Ж <b>{Math.round(sumMacros.f / n)} г</b></span>
-          <span>У <b>{Math.round(sumMacros.c / n)} г</b></span>
+        <div className="line legend">
+          <b aria-live="polite">
+            {dateLabel(current.date)} · {Math.round(current.value)} {kcal}
+          </b>
+          <small>
+            {t('Цель', 'Goal')} · {norm} {kcal}
+          </small>
         </div>
+      </section>
+      <div className="stack">
+        <section className="card">
+          <h2>{t('В среднем за день', 'Daily average')}</h2>
+          <p>
+            {t('Дней с записями', 'Days logged')} · {logged.size} / {days}
+          </p>
+          <div className="average">
+            {average(sum)} {kcal}
+          </div>
+          <div className="breakdown">
+            {(Object.keys(totals) as (keyof typeof totals)[]).map((k) => (
+              <small key={k}>
+                {macroLabels[k]}
+                <b>
+                  {average(totals[k])} {unit}
+                </b>
+              </small>
+            ))}
+          </div>
+          <small>{t('Учитываются только дни с записями.', 'Only days with entries count.')}</small>
+        </section>
+        <button className="card link" onClick={onAchievements}>
+          {t('Достижения и уровни', 'Achievements and levels')}
+          <Icon name="arrow" />
+        </button>
       </div>
     </div>
   );
