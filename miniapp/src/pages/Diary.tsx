@@ -1,3 +1,4 @@
+import { Drinks } from '../components/Tracking';
 import { useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
 import { dailyNorm, todayISO } from '../lib/types';
@@ -82,6 +83,7 @@ export default function Diary({ today, open }: { today: string; open: (target: A
         </button>
         <Meals entries={entries} open={open} />
       </section>
+      <Drinks key={selected} date={selected} />
     </div>
   );
 }

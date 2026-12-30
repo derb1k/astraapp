@@ -1,3 +1,4 @@
+import { validRecords, type RecordChange } from '../../server/src/shared/records';
 import { useSyncExternalStore } from 'react';
 import { todayISO, type MealEntry, type PetState, type UserProfile } from './types';
 import { isSpeciesUnlocked, levelFromXp } from './petlogic';
@@ -14,7 +15,7 @@ let storageError = false;
 
 function readOld<T>(name: string, fallback: T): T {
   const raw = localStorage.getItem(name);
-  return raw ? JSON.parse(raw) ?? fallback : fallback;
+  return raw ? (JSON.parse(raw) ?? fallback) : fallback;
 }
 
 function loadJournal(): Journal {
@@ -24,22 +25,25 @@ function loadJournal(): Journal {
   const meals = readOld<MealEntry[]>(storageKey('meals'), []);
   const profile = readOld<UserProfile | null>(storageKey('profile'), null);
   const pet = readOld<PetState | null>(storageKey('pet'), null);
-  if (!meals.length && !profile && !pet) return {base: null, pending: []};
-  const pats = readOld<{date: string; count: number} | null>(storageKey('petted'), null);
+  if (!meals.length && !profile && !pet) return { base: null, pending: [] };
+  const pats = readOld<{ date: string; count: number } | null>(storageKey('petted'), null);
   if (pet && pats?.date === todayISO()) pet.petting = { [pats.date]: pats.count };
   const savedAt = localStorage.getItem(storageKey('saved_at')) ?? '';
   return { base: null, pending: [], legacy: { meals, profile, pet, savedAt } };
 }
 
 function streakDays(meals: MealEntry[]) {
-  const dates = new Set(meals.map(m => m.date));
+  const dates = new Set(meals.map((m) => m.date));
   const day = new Date();
-  const iso = () => [day.getFullYear(), String(day.getMonth()+1).padStart(2,'0'), String(day.getDate()).padStart(2,'0')].join('-');
-  if (!dates.has(iso())) day.setDate(day.getDate()-1);
+  const iso = () =>
+    [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join(
+      '-',
+    );
+  if (!dates.has(iso())) day.setDate(day.getDate() - 1);
   let count = 0;
   while (dates.has(iso())) {
     count++;
-    day.setDate(day.getDate()-1);
+    day.setDate(day.getDate() - 1);
   }
   return count;
 }
@@ -66,7 +70,7 @@ function commit(next: Journal) {
   }
   journal = next;
   view = updated;
-  listeners.forEach(fn => fn());
+  listeners.forEach((fn) => fn());
 }
 
 let timer: ReturnType<typeof setTimeout>;
@@ -80,7 +84,10 @@ function schedule() {
 // One coordinator per app, independent of tab navigation and React StrictMode.
 export async function retryPush() {
   if (storageError) return;
-  if (running) { requested = true; return; }
+  if (running) {
+    requested = true;
+    return;
+  }
   clearTimeout(timer);
   running = true;
   try {
@@ -90,7 +97,10 @@ export async function retryPush() {
     if (!storageError) setStatus(error instanceof TypeError ? 'offline' : 'error');
   } finally {
     running = false;
-    if (requested) { requested = false; schedule(); }
+    if (requested) {
+      requested = false;
+      schedule();
+    }
   }
 }
 
@@ -105,7 +115,12 @@ export function startSync() {
 function edit(...changes: Change[]) {
   if (storageError) return false;
   try {
-    commit({ ...journal, pending: [...journal.pending, ...changes] });
+    const next = { ...journal, pending: [...journal.pending, ...changes] };
+    if (changes.some((c) => 'collection' in c)) {
+      const snapshot = materialize(next);
+      if (!validRecords(snapshot.records) || new Blob([JSON.stringify(snapshot)]).size > 3900000) return false;
+    }
+    commit(next);
   } catch {
     return false;
   }
@@ -115,41 +130,68 @@ function edit(...changes: Change[]) {
 
 const legacyOwner = 'fp_legacy_owner';
 export function hasLegacyMeals() {
-  return !storageError && currentUid() !== 'anon' && !!localStorage.getItem('fp_meals')
-    && !localStorage.getItem(legacyOwner);
+  return (
+    !storageError &&
+    currentUid() !== 'anon' &&
+    !!localStorage.getItem('fp_meals') &&
+    !localStorage.getItem(legacyOwner)
+  );
 }
 
-export function importLegacyMeals(lang='ru') {
-  const prompt = lang==='en' ? 'Import the old diary into this account? Confirm these are your own entries.' : 'Перенести записи старого дневника в текущий аккаунт? Подтверди, что это твои записи.';
+export function importLegacyMeals(lang = 'ru') {
+  const prompt =
+    lang === 'en'
+      ? 'Import the old diary into this account? Confirm these are your own entries.'
+      : 'Перенести записи старого дневника в текущий аккаунт? Подтверди, что это твои записи.';
   if (!hasLegacyMeals() || !window.confirm(prompt)) return;
   try {
     const meals = readOld<MealEntry[]>('fp_meals', []);
-    if (!Array.isArray(meals) || meals.some(m => !m?.id || !m.date || !m.time)) throw new Error();
-    if (edit(...meals.map(add => ({ add })))) localStorage.setItem(legacyOwner, currentUid());
+    if (!Array.isArray(meals) || meals.some((m) => !m?.id || !m.date || !m.time)) throw new Error();
+    if (edit(...meals.map((add) => ({ add })))) localStorage.setItem(legacyOwner, currentUid());
   } catch {
-    window.alert(lang==='en' ? 'Could not read the diary. The original data is safe.' : 'Не удалось прочитать старый дневник. Исходные данные сохранены.');
+    window.alert(
+      lang === 'en'
+        ? 'Could not read the diary. The original data is safe.'
+        : 'Не удалось прочитать старый дневник. Исходные данные сохранены.',
+    );
   }
 }
 
 function subscribe(fn: () => void) {
   listeners.add(fn);
-  return () => { listeners.delete(fn); };
+  return () => {
+    listeners.delete(fn);
+  };
 }
 
 export function useStore() {
-  const { meals, profile, pet } = useSyncExternalStore(subscribe, () => view);
-  const addMeal = (entry: Omit<MealEntry, 'id'>, date?: string) => {
+  const { meals, profile, pet, records } = useSyncExternalStore(subscribe, () => view);
+  const addMeal = (entry: Omit<MealEntry, 'id'>, favorite?: RecordChange) => {
     const before = view.pet.xp;
-    const add = { ...entry, id: crypto.randomUUID(), date: date ?? entry.date };
-    if (!edit({ add })) return null;
+    const add = { ...entry, id: crypto.randomUUID() };
+    if (!edit({ add }, ...(favorite ? [favorite] : []))) return null;
     window.dispatchEvent(new CustomEvent(FEED_EVENT, { detail: { kcal: entry.kcal } }));
     return view.pet.xp - before;
   };
   const removeMeal = (id: string) => edit({ remove: id });
-  const updateMeal = (update: MealEntry) => view.meals.some(m => m.id === update.id) && edit({ update });
+  const updateMeal = (update: MealEntry) => view.meals.some((m) => m.id === update.id) && edit({ update });
+  const record = (...changes: RecordChange[]) => edit(...changes);
+  const measure = (kg: number, date = todayISO()): RecordChange => ({
+    collection: 'weights',
+    value: { id: crypto.randomUUID(), kg, date, at: Date.now() },
+  });
+  const saveWeight = (kg: number, date: string) => edit(measure(kg, date));
+  const setup = (p: UserProfile) => edit({ profile: { ...p, setupComplete: true } }, measure(p.weight));
   const setProfile = (next: UserProfile) => {
-    const patch = Object.fromEntries(Object.entries(next).filter(([k,v]) => profile[k as keyof UserProfile] !== v));
-    if (Object.keys(patch).length) edit({ profile: patch });
+    const patch = Object.fromEntries(
+      Object.entries(next).filter(([k, v]) => profile[k as keyof UserProfile] !== v),
+    );
+    if (Object.keys(patch).length) {
+      const changes: Change[] = [{ profile: patch }];
+      if (next.weight !== profile.weight) changes.push(measure(next.weight));
+      return edit(...changes);
+    }
+    return true;
   };
   const setPet = (next: PetState) => {
     if (!isSpeciesUnlocked(next.species, levelFromXp(view.pet.xp).level)) return;
@@ -161,6 +203,23 @@ export function useStore() {
     const count = (view.pet.petting?.[day] ?? 0) + 1;
     return count <= DAILY_PETS && edit({ day, count });
   };
-  const kcalByDate = (date: string) => meals.reduce((sum,m) => sum + (m.date === date ? m.kcal : 0), 0);
-  return { meals, profile, pet, addMeal, updateMeal, removeMeal, setProfile, setPet, petThePet, kcalByDate, streak: () => streakDays(meals) };
+  const kcalByDate = (date: string) => meals.reduce((sum, m) => sum + (m.date === date ? m.kcal : 0), 0);
+  return {
+    records,
+    record,
+    setup,
+    saveWeight,
+    hasProfile: !!journal.base?.profile || !!journal.legacy?.profile || !!profile.setupComplete,
+    meals,
+    profile,
+    pet,
+    addMeal,
+    updateMeal,
+    removeMeal,
+    setProfile,
+    setPet,
+    petThePet,
+    kcalByDate,
+    streak: () => streakDays(meals),
+  };
 }

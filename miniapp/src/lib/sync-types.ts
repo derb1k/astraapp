@@ -1,9 +1,12 @@
+import { applyRecord, emptyRecords, type RecordChange } from '../../server/src/shared/records';
+import type { RecordsData } from './types';
 import type { MealEntry, PetState, UserProfile } from './types';
 import type { SyncPayload } from '../../server/src/shared/types';
 import { applyPetting, withProgress } from '../../server/src/shared/progress';
 
 export type { SyncPayload };
 export type Change =
+  | RecordChange
   | { add: MealEntry }
   | { update: MealEntry }
   | { remove: string }
@@ -18,9 +21,10 @@ export interface Journal {
   pending: Change[];
 }
 
-type View = SyncPayload & { pet: PetState; profile: UserProfile };
+type View = SyncPayload & { records: RecordsData; pet: PetState; profile: UserProfile };
 
 export const defaults: View = {
+  records: emptyRecords(),
   meals: [],
   profile: { gender: 'm', age: 28, weight: 75, height: 178, activity: 1.375, goal: 'maintain', customGoal: null },
   pet: { species: 'cat', name: 'Персик', xp: 0, mood: 70, petsCount: 0, achievements: [] },
@@ -30,11 +34,17 @@ export const defaults: View = {
 // Replay only explicit edits. A missing meal on this device is never a deletion.
 export function materialize({ base, pending, legacy }: Journal): View {
   base ??= legacy ?? null;
-  const entries = new Map((base?.meals ?? []).map(m => [m.id, m]));
+  const entries = new Map((base?.meals ?? []).map((m) => [m.id, m]));
   const profile = { ...defaults.profile, ...base?.profile };
+  const records = emptyRecords();
+  if (base?.records) {
+    for (const key of Object.keys(records) as (keyof RecordsData)[])
+      Object.assign(records, { [key]: [...base.records[key]] });
+  }
   let pet = { ...defaults.pet, ...base?.pet };
   for (const change of pending) {
-    if ('add' in change) {
+    if ('collection' in change) applyRecord(records, change);
+    else if ('add' in change) {
       if (!entries.has(change.add.id)) entries.set(change.add.id, change.add);
     } else if ('update' in change) {
       // Replaying an offline correction must never recreate a deleted meal.
@@ -45,5 +55,20 @@ export function materialize({ base, pending, legacy }: Journal): View {
     else pet = applyPetting(pet, change.day, change.count);
   }
   const meals = [...entries.values()];
-  return { ...(base ?? defaults), meals, profile, pet: withProgress(pet, meals) };
+  records.weights.sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at);
+  if (records.weights.length) {
+    // Older versions only saved a profile value. The last sync date is not a measurement.
+    if (
+      !base?.records?.weights.length &&
+      base?.profile &&
+      !base.profile.setupComplete &&
+      base.profile.weight !== defaults.profile.weight &&
+      profile.previousWeight === undefined
+    ) {
+      profile.previousWeight = base.profile.weight;
+    }
+    profile.setupComplete = true;
+    profile.weight = records.weights[records.weights.length - 1].kg;
+  }
+  return { ...(base ?? defaults), records, meals, profile, pet: withProgress(pet, meals) };
 }

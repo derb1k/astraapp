@@ -19,7 +19,6 @@ export interface Storage {
   putState(userId: string, state: SyncPayload, expected: number | null): Promise<boolean>;
   createSession(tokenHash: string, userId: string): Promise<void>;
   getSessionUserId(tokenHash: string): Promise<string | null>;
-  searchFoods(query: string, limit: number): Promise<unknown[]>;
 }
 
 /* ---------------- Memory driver (dev) ---------------- */
@@ -33,10 +32,7 @@ interface MemShape {
 
 export class MemoryDb implements Storage {
   private data: MemShape = { users: {}, byTgId: {}, states: {}, sessions: {} };
-  private foods: unknown[];
-
-  constructor(private snapshotPath: string, foods: unknown[]) {
-    this.foods = foods;
+  constructor(private snapshotPath: string) {
     if (existsSync(snapshotPath)) {
       this.data = JSON.parse(readFileSync(snapshotPath, 'utf8'));
     }
@@ -91,39 +87,12 @@ export class MemoryDb implements Storage {
   async getSessionUserId(tokenHash: string): Promise<string | null> {
     return this.data.sessions[tokenHash] ?? null;
   }
-
-  async searchFoods(query: string, limit: number) {
-    const q = query.trim().toLowerCase();
-    if (!q) return this.foods.slice(0, limit);
-    return this.foods
-      .filter((f) => {
-        const it = f as { name: string; category: string };
-        return it.name.toLowerCase().includes(q) || it.category.toLowerCase().includes(q);
-      })
-      .slice(0, limit);
-  }
 }
 
 /* ---------------- Postgres driver (prod) ---------------- */
 
-interface FoodRow {
-  id: string;
-  name: string;
-  emoji: string;
-  category: string;
-  kcal: number;
-  protein: number;
-  fat: number;
-  carbs: number;
-  defaultPortion: number;
-}
-
 export class PostgresDb implements Storage {
-  private foods: FoodRow[];
-
-  constructor(private sql: import('postgres').Sql, foodsRows: unknown[]) {
-    this.foods = foodsRows as FoodRow[];
-  }
+  constructor(private sql: import('postgres').Sql) {}
 
   static readonly SCHEMA = `
     CREATE TABLE IF NOT EXISTS users (
@@ -143,26 +112,7 @@ export class PostgresDb implements Storage {
       state JSONB NOT NULL,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
-    CREATE TABLE IF NOT EXISTS foods (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      emoji TEXT NOT NULL,
-      category TEXT NOT NULL,
-      kcal NUMERIC NOT NULL, protein NUMERIC NOT NULL,
-      fat NUMERIC NOT NULL, carbs NUMERIC NOT NULL,
-      default_portion INT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS foods_name_trgm_idx ON foods USING gin (name gin_trgm_ops);
   `;
-
-  async initFoods(foods: { id: string; name: string; emoji: string; category: string; kcal: number; protein: number; fat: number; carbs: number; defaultPortion: number }[]) {
-    for (const f of foods) {
-      await this.sql`INSERT INTO foods VALUES (${f.id}, ${f.name}, ${f.emoji}, ${f.category},
-        ${f.kcal}, ${f.protein}, ${f.fat}, ${f.carbs}, ${f.defaultPortion})
-        ON CONFLICT (id) DO UPDATE SET name=${f.name}, kcal=${f.kcal}, protein=${f.protein},
-        fat=${f.fat}, carbs=${f.carbs}, default_portion=${f.defaultPortion}`;
-    }
-  }
 
   async upsertUser(tgId: number, username: string | null, firstName: string): Promise<UserRow> {
     const rows = await this.sql<{ id: string }[]>`
@@ -198,15 +148,5 @@ export class PostgresDb implements Storage {
   async getSessionUserId(tokenHash: string): Promise<string | null> {
     const rows = await this.sql<{ user_id: string }[]>`SELECT user_id FROM sessions WHERE token_hash=${tokenHash}`;
     return rows[0] ? String(rows[0].user_id) : null;
-  }
-
-  async searchFoods(query: string, limit: number) {
-    const q = query.trim();
-    if (!q) return this.foods.slice(0, limit);
-    const rows = await this.sql`
-      SELECT id, name, emoji, category, kcal::float8 AS kcal, protein::float8 AS protein,
-             fat::float8 AS fat, carbs::float8 AS carbs, default_portion AS "defaultPortion"
-      FROM foods WHERE name ILIKE ${'%' + q + '%'} ORDER BY name LIMIT ${limit}`;
-    return rows;
   }
 }

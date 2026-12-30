@@ -22,6 +22,7 @@ export function convertValues(
 // Use the unrounded catalog values only if they reproduce this exact entry.
 // Custom and older meals have their own historical nutrition.
 export function portionSource(entry: MealEntry, food?: FoodItem): FoodValues {
+  if (entry.per100) return entry.per100;
   if (food && food.id === entry.foodId) {
     const expected = convertValues(food, entry.grams, '100', 'portion');
     if ((Object.keys(expected) as (keyof FoodValues)[]).every((k) => expected[k] === entry[k])) return food;

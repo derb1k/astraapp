@@ -1,3 +1,5 @@
+import Fastify from 'fastify';
+import { registerOFF, mapProduct } from '../dist/openfoodfacts.js';
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { randomInt } from 'node:crypto';
@@ -70,4 +72,96 @@ test('reject invalid profile, duplicate entries and invalid calendar day', async
   for (const change of [{profile: {...profile, weight: 0}}, {meals: [meal, meal]}, {meals: [{...meal, date: '2026-02-31'}]}]) {
     assert.equal((await request('sync', { ...empty, ...change }, token)).status, 400);
   }
+});
+
+test('sync persists personal records, rejects invalid data, and supports old clients', async () => {
+  const token = await login();
+  const food = {
+    id: 'a',
+    name: 'Apple',
+    category: 'custom',
+    defaultPortion: 150,
+    emoji: '🍎',
+    kcal: 52,
+    protein: 0.3,
+    fat: 0.2,
+    carbs: 14,
+  };
+  const recipe = { id: 'recipe-1', name: 'Baked apple', yieldGrams: 80, ingredients: [{ food, grams: 100 }] };
+  const drink = { id: 'd', date: meal.date, name: 'water', ml: 250, water: true };
+  const weight = { id: 'w', date: meal.date, kg: 75, at: 1 };
+  const records = { favorites: [food], recipes: [recipe], drinks: [drink], weights: [weight] };
+  for (const patch of [
+    { drinks: [drink, drink] },
+    { drinks: [{ ...drink, ml: 0 }] },
+    { weights: [{ ...weight, date: '2026-02-31' }] },
+    { weights: [{ ...weight, kg: -1 }] },
+    { favorites: [{ ...food, protein: null }] },
+    { recipes: [{ ...recipe, yieldGrams: 0 }] },
+    { recipes: [{ ...recipe, ingredients: [{ food: { ...food, unit: 'ml' }, grams: 100 }] }] },
+  ])
+    assert.equal((await request('sync', { ...empty, records: { ...records, ...patch } }, token)).status, 400);
+  assert.equal((await request('sync', { ...empty, records }, token)).status, 200);
+  assert.equal((await request('sync', { ...empty, baseRevision: 1, meals: [meal] }, token)).status, 200);
+  const { state } = await (await request('state', null, token)).json();
+  assert.deepEqual(state.records, records);
+  assert.deepEqual(state.meals, [meal]);
+  assert.equal(state.pet.xp, 10);
+});
+
+test('catalog resolves Russian aliases and full USDA results beyond the local list', async () => {
+  const search = async (q) => (await (await request('foods/search?q=' + encodeURIComponent(q))).json()).items;
+  const buckwheat = await search('гречка');
+  assert.ok(buckwheat.some((f) => f.id === 'buckwheat' && f.kcal === 92 && f.protein === 3.4));
+  assert.ok(buckwheat.some((f) => f.name.includes('сухая') && f.kcal === 346));
+  assert.ok((await search('киноа')).some((f) => f.name === 'Quinoa, cooked' && f.kcal === 120));
+});
+
+test('barcode service validates GTIN, uses production host, caches and never fills in missing nutrition', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const code = '4006381333931';
+  const zero = {
+    code,
+    product_name: 'Zero',
+    nutrition_data_per: '100ml',
+    nutriments: {
+      'energy-kcal_100g': 0,
+      proteins_100g: 0,
+      fat_100g: '0',
+      carbohydrates_100g: 0,
+    },
+  };
+  const incomplete = { ...zero, nutriments: { ...zero.nutriments, fat_100g: null } };
+  const calls = [];
+  registerOFF(app, async (url) => {
+    calls.push(url);
+    if (url.searchParams.get('search_terms') === 'fail') throw new Error('test network failure');
+    if (url.pathname.includes('96385074')) return Response.json({ product: zero });
+    if (url.pathname.includes('5012345678900'))
+      return Response.json({ product: { ...incomplete, code: '5012345678900' } });
+    return Response.json({ product: zero, products: [zero, incomplete] });
+  });
+  const get = (query) => app.inject({ method: 'GET', url: '/api/foods/off?' + query });
+  assert.equal((await get('code=4006381333932')).statusCode, 400);
+  assert.equal(calls.length, 0);
+  for (let i = 0; i < 2; i++) {
+    const { items } = (await get('code=' + code)).json();
+    assert.equal(items[0].kcal, 0);
+    assert.equal(items[0].unit, 'ml');
+  }
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].origin, 'https://world.openfoodfacts.org');
+  assert.equal(calls[0].pathname, '/api/v2/product/' + code + '.json');
+  assert.equal((await get('code=96385074')).json().reason, 'missing');
+  assert.equal((await get('code=5012345678900')).json().reason, 'incomplete');
+  assert.equal((await get('q=zero')).json().items.length, 1);
+  assert.equal((await get('q=fail')).statusCode, 502);
+  assert.equal(
+    mapProduct({
+      ...zero,
+      nutriments: { ...zero.nutriments, 'energy-kcal_100g': null, energy_100g: 418.4 },
+    }).kcal.toFixed(1),
+    '100.0',
+  );
 });

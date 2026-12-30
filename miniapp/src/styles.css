@@ -553,7 +553,7 @@ body:has(dialog[open]) {
 dialog .line {
   margin-bottom: 14px;
 }
-dialog .line button {
+dialog > .line button {
   background: var(--track);
 }
 dialog .item {
@@ -1489,4 +1489,199 @@ dialog .choices {
   .card {
     background: var(--flat);
   }
+}
+
+/* Food library, barcode lookup and measurements */
+.lookup,
+.result,
+.ingredient {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lookup .searchbox,
+.result > .item,
+.ingredient b {
+  flex: 1;
+  min-width: 0;
+}
+.lookup .searchbox {
+  gap: 7px;
+  padding: 0 12px;
+}
+.searchbox input {
+  width: 100%;
+}
+.barcode,
+.file-pick,
+.water-add {
+  min-height: 46px;
+  background: var(--active);
+  color: var(--accent);
+  border-radius: 16px;
+  padding: 0 13px;
+}
+.barcode {
+  width: 49px;
+  flex-shrink: 0;
+}
+.scan {
+  margin: 12px 0;
+}
+.scan video {
+  width: 100%;
+  max-height: 230px;
+  border-radius: 20px;
+  object-fit: cover;
+  background: var(--track);
+}
+.scan .line {
+  margin: 10px 0;
+  position: static;
+  box-shadow: none;
+  padding: 0;
+}
+.file-pick {
+  display: grid;
+  place-items: center;
+  position: relative;
+  font-size: 13px;
+  font-weight: 750;
+  cursor: pointer;
+}
+.file-pick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+}
+.file-pick:focus-within {
+  outline: 2px solid var(--accent);
+}
+.result {
+  gap: 0;
+  border-bottom: 1px solid var(--line);
+}
+.result button:not(.item),
+.ingredient button {
+  width: 44px;
+}
+.result .item small {
+  font-size: 11px;
+}
+.favorite[aria-pressed='false'] svg {
+  fill: none;
+  color: var(--muted);
+}
+.ingredient {
+  font-size: 13px;
+  padding: 8px 0;
+}
+.ingredient b {
+  overflow-wrap: anywhere;
+}
+.ingredient input {
+  width: 76px;
+  background: var(--track);
+  font-size: 16px;
+  border-radius: 12px;
+  padding: 10px;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.credits {
+  font-size: 12px;
+}
+a {
+  color: var(--accent);
+}
+.recipe .line {
+  position: static;
+  box-shadow: none;
+  margin: 0;
+}
+.hydration {
+  padding-block: 15px 20px;
+}
+.hydration h2:before {
+  content: '';
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  margin: 0 10px 0 3px;
+  border-radius: 2px 50% 50% 50%;
+  background: linear-gradient(125deg, #6bd6ff, #347feb);
+  transform: rotate(45deg);
+}
+.water-add {
+  font-size: 13px;
+  background: #dff3ff;
+  color: #115e96;
+}
+.dark .water-add {
+  background: #163d59;
+  color: #99dbff;
+}
+.hydration > .link {
+  margin: 8px 0 -12px;
+}
+.weight-chart {
+  display: block;
+  width: 100%;
+  margin: 12px 0;
+}
+.weight .line {
+  gap: 5px;
+}
+.weight details {
+  margin-top: 12px;
+}
+dialog .norm {
+  margin: 16px 0;
+  padding: 14px;
+}
+dialog .norm .average {
+  margin: 4px 0 0;
+}
+dialog form .field input[type='date'] {
+  appearance: none;
+  min-width: 0;
+}
+dialog .item button {
+  flex-shrink: 0;
+}
+@media (max-width: 380px) {
+  .lookup .searchbox {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+  .water-add {
+    font-size: 12px;
+    padding-inline: 9px;
+  }
+  .weight .line small {
+    font-size: 11px;
+  }
+}
+
+.save-favorite {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.save-favorite input {
+  appearance: auto;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+dialog .item span {
+  overflow-wrap: anywhere;
+  min-width: 0;
 }

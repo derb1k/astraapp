@@ -1,3 +1,4 @@
+import { Onboarding } from './components/Onboarding';
 import { useEffect, useSyncExternalStore, useState } from 'react';
 import Home from './pages/Home';
 import Add, { type AddTarget } from './pages/Add';
@@ -104,6 +105,7 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
         </div>
       </header>
       <SyncBadge />
+      {tab === 'home' && !editor && <Onboarding />}
       <main>
         <div className={'heading ' + (tab === 'home' ? 'today' : '')}>
           <h1>{tab === 'home' ? t('Сегодня', 'Today') : titles[tab]}</h1>

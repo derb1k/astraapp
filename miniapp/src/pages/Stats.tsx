@@ -1,3 +1,4 @@
+import { Weight } from '../components/Tracking';
 import { useState } from 'react';
 import { useStore } from '../lib/store';
 import { dailyNorm, todayISO } from '../lib/types';
@@ -75,6 +76,7 @@ export default function Stats({ today, onAchievements }: { today: string; onAchi
         </div>
       </section>
       <div className="stack">
+        <Weight today={today} />
         <section className="card">
           <h2>{t('В среднем за день', 'Daily average')}</h2>
           <p>

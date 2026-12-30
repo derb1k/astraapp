@@ -46,7 +46,7 @@ export function Meals({ entries, open }: { entries: MealEntry[]; open: (target: 
             <span className="meal-info">
               <b>{foodLabel(m.foodId, m.name, lang)}</b>
               <small>
-                {m.time} · {mealLabel(m.mealType)} · {number(m.grams)} {unit}
+                {m.time} · {mealLabel(m.mealType)} · {number(m.grams)} {m.unit === 'ml' ? t('мл', 'ml') : unit}
               </small>
             </span>
             <strong>

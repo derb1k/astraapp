@@ -48,7 +48,7 @@ export default function Profile({ theme, setTheme, onLanguage }: Props) {
         if (raw !== '' && Number.isNaN(Number(raw))) return; // мусор не пропускаем
         setDrafts((d) => ({ ...d, [key]: raw }));
         const [lo, hi] = RANGE[key];
-        if (raw !== '' && Number(raw) >= lo && Number(raw) <= hi) upd({ [key]: Number(raw) });
+        if (key !== 'weight' && raw !== '' && Number(raw) >= lo && Number(raw) <= hi) upd({ [key]: Number(raw) });
       },
       onBlur: () => {
         const raw = drafts[key];
@@ -59,6 +59,7 @@ export default function Profile({ theme, setTheme, onLanguage }: Props) {
         });
         if (raw !== undefined && raw !== '' && Number.isFinite(Number(raw))) {
           const [lo, hi] = RANGE[key];
+          if (key === 'weight' && (Number(raw) < lo || Number(raw) > hi)) return;
           upd({ [key]: Math.min(hi, Math.max(lo, Number(raw))) });
         }
       },

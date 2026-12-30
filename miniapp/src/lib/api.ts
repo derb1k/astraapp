@@ -35,7 +35,6 @@ export function setStatus(s: SyncStatus) {
   for (const cb of statusListeners) cb(s);
 }
 
-
 async function checked(response: Response) {
   if (response.status === 401) token = null;
   if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -50,12 +49,15 @@ function readState(value: SyncPayload): SyncPayload {
 export async function pull(): Promise<SyncPayload | null> {
   if (!token) {
     const uid = currentUid();
-    const initData = window.Telegram?.WebApp?.initData ||
-      (uid.startsWith('dev-') ? 'dev:' + uid.slice(4) + ':DevUser' : '');
+    const initData =
+      window.Telegram?.WebApp?.initData || (uid.startsWith('dev-') ? 'dev:' + uid.slice(4) + ':DevUser' : '');
     if (!initData || uid === 'anon') throw new TypeError('Telegram unavailable');
-    const auth = await checked(await req('/api/auth', {
-      method: 'POST', body: JSON.stringify({ initData }),
-    }));
+    const auth = await checked(
+      await req('/api/auth', {
+        method: 'POST',
+        body: JSON.stringify({ initData }),
+      }),
+    );
     if (String(auth.user?.tgId) !== uid.replace(/^dev-/, '')) throw new Error('Unexpected account');
     if (!auth.token) throw new Error('Missing session');
     token = auth.token;
@@ -66,7 +68,8 @@ export async function pull(): Promise<SyncPayload | null> {
 
 export async function push(state: SyncPayload, baseRevision: number | null): Promise<SyncPayload | null> {
   const response = await req('/api/sync', {
-    method: 'POST', body: JSON.stringify({ ...state, baseRevision }),
+    method: 'POST',
+    body: JSON.stringify({ ...state, baseRevision }),
   });
   if (response.status === 409) return null;
   const result = await checked(response);
@@ -78,59 +81,16 @@ export async function push(state: SyncPayload, baseRevision: number | null): Pro
 /* -------- расширенный поиск по Open Food Facts (через прокси сервера) -------- */
 import type { FoodItem } from './types';
 
-let offTimer: ReturnType<typeof setTimeout> | null = null;
-let offAbort: AbortController | null = null;
-
-export interface OffSearchResult {
+interface FoodsResult {
   items: FoodItem[];
-  /** true — сервис/сервер недоступен или превышен лимит (не путать с «не найдено») */
-  failed: boolean;
+  reason?: 'incomplete' | 'missing';
 }
-
-export async function searchOpenFoodFacts(
-  q: string,
-  signal?: AbortSignal,
-): Promise<OffSearchResult> {
-  try {
-    const r = await req('/api/foods/off?q=' + encodeURIComponent(q), { signal });
-    if (!r.ok) return { items: [], failed: true };
-    const d = (await r.json()) as { items?: FoodItem[]; error?: string };
-    if (d.error) return { items: d.items ?? [], failed: true };
-    return { items: d.items ?? [], failed: false };
-  } catch (e) {
-    if (signal?.aborted || (e instanceof DOMException && e.name === 'AbortError')) {
-      return { items: [], failed: false }; // отменённый запрос — не ошибка
-    }
-    return { items: [], failed: true };
-  }
-}
-
-export function searchOFFDebounced(
-  q: string,
-  cb: (items: FoodItem[], failed: boolean) => void,
-): void {
-  if (offTimer) clearTimeout(offTimer);
-  if (offAbort) {
-    offAbort.abort(); // отменяем предыдущий незавершённый запрос (в т.ч. при очистке строки)
-    offAbort = null;
-  }
-  if (q.trim().length < 2) {
-    cb([], false);
-    return;
-  }
-  offTimer = setTimeout(() => {
-    const ctrl = new AbortController();
-    offAbort = ctrl;
-    void searchOpenFoodFacts(q, ctrl.signal)
-      .then((r) => cb(r.items, r.failed))
-      .catch(() => cb([], true));
-  }, 350);
-}
-
-/** Отменить активный/отложенный поиск OFF (например, при размонтировании экрана) */
-export function cancelOFFSearch() {
-  if (offTimer) clearTimeout(offTimer);
-  if (offAbort) offAbort.abort();
-  offTimer = null;
-  offAbort = null;
+export async function lookupFoods(
+  method: 'code' | 'search' | 'off',
+  query: string,
+  signal: AbortSignal,
+): Promise<FoodsResult> {
+  const params = new URLSearchParams({ [method === 'code' ? 'code' : 'q']: query });
+  const response = await req('/api/foods/' + (method === 'search' ? 'search' : 'off') + '?' + params, { signal });
+  return checked(response);
 }

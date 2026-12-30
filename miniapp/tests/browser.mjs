@@ -15,7 +15,10 @@ async function device(t, id) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   t.after(async () => { await page.close(); assert.deepEqual(errors, []); });
-  await page.addInitScript(id => localStorage.setItem('fp:v1:dev_id', id), String(id));
+  await page.addInitScript(id => {
+    localStorage.setItem('fp:v1:dev_id', id);
+    if(id!=='108') localStorage.setItem('fp:v1:skip-profile:dev-'+id,'1');
+  }, String(id));
   await page.route('https://telegram.org/**', route => route.abort());
   await page.route('**/api/foods/off**', route => route.fulfill({ json: { items: [] } }));
   return page;
@@ -44,7 +47,7 @@ async function add(page, type, manual = false) {
   if (manual) await page.locator('.grid4 input').first().fill('310');
   for (const mode of ['100', 'portion']) {
     await page.locator('select').selectOption(mode);
-    assert.equal(await page.locator('.preview-macros b').first().textContent(), manual ? '310' : '220');
+    assert.equal(await page.locator('.preview-macros b').first().textContent(), manual ? '310' : '184');
   }
   await page.locator('dialog .chip').filter({ hasText: type }).click();
   await page.getByText('Записать в дневник').click();
@@ -58,12 +61,12 @@ test('catalog, manual entry, daily totals after filtering, XP and reload', async
   const { state } = await saved.json();
   assert.equal(state.pet.xp, 10);
   const { kcal, protein, fat, carbs } = state.meals[0];
-  assert.deepEqual([kcal, protein, fat, carbs], [220,8.4,2.2,42.6]);
+  assert.deepEqual([kcal, protein, fat, carbs], [184,6.8,1.2,39.8]);
   await Promise.all([add(page,'Обед',true),response(page,'sync')]);
   await open(page);
   const macros = await page.locator('.macros').textContent();
   await page.locator('.chip').filter({hasText:'Завтрак'}).click();
-  assert.equal(await page.locator('.ring-kcal').textContent(), '530');
+  assert.equal(await page.locator('.ring-kcal').textContent(), '494');
   assert.equal(await page.locator('.macros').textContent(), macros);
   assert.equal(await page.locator('.meal-row').count(), 1);
 });
@@ -85,7 +88,7 @@ test('two devices rebase a conflicting write, new device reads without writing',
   let writes = 0;
   c.on('request', r => { if (r.url().endsWith('/api/sync')) writes++; });
   await open(c);
-  await c.locator('.ring-kcal', { hasText: '530' }).waitFor();
+  await c.locator('.ring-kcal', { hasText: '494' }).waitFor();
   await c.waitForTimeout(800);
   assert.equal(writes, 0);
 });
@@ -102,7 +105,7 @@ test('failed reads block writes, queued changes survive reload and merge on retr
   await b.getByText('Повторить').waitFor();
   await b.reload();
   await b.getByText('Повторить').waitFor();
-  assert.equal(await b.locator('.ring-kcal').textContent(), '220');
+  assert.equal(await b.locator('.ring-kcal').textContent(), '184');
   assert.equal(writes,0);
   await b.unroute('**/api/state');
   const [, saved] = await Promise.all([b.getByText('Повторить').click(),response(b,'sync')]);
@@ -135,7 +138,7 @@ test('editing a past day keeps selection, time and ID and deletion is explicit',
   const date=await day.getAttribute('aria-label');
   await day.click();
   await page.locator('.diary .primary').click();
-  await page.locator('.search').fill('каша на воде');
+  await page.locator('.search').fill('овсяная каша');
   await page.locator('.meal-name').first().click();
   const [,created]=await Promise.all([page.locator('dialog .primary').click(),response(page,'sync')]);
   const {state:{meals:[meal]}}=await created.json();
@@ -149,7 +152,7 @@ test('editing a past day keeps selection, time and ID and deletion is explicit',
   const [,updated]=await Promise.all([page.locator('dialog .primary').click(),response(page,'sync')]);
   const {state}=await updated.json();
   assert.equal(state.meals.length,1);
-  assert.deepEqual(state.meals[0],{...meal,grams:150,kcal:132,protein:4.5,fat:2.6,carbs:22.5});
+  assert.deepEqual(state.meals[0],{...meal,grams:150,kcal:159,protein:5.7,fat:3.9,carbs:24.6});
   assert.equal(state.pet.xp,10);
   await page.locator('.meal-row').click();
   await page.locator('.remove').click();
@@ -172,7 +175,7 @@ test('profile, locale and theme persist, catalog switches language, entries stay
   await open(page);
   await page.locator('html[lang=en][data-theme=dark]').waitFor();
   assert.match(await page.locator('.ring').textContent(),/2100 kcal/);
-  assert.match(await page.locator('.meal-row').textContent(),/Buckwheat porridge/);
+  assert.match(await page.locator('.meal-row').textContent(),/Buckwheat groats/);
   for(const [width,height] of [[320,568],[375,667],[390,844],[768,980],[1366,920]]){
     await page.setViewportSize({width,height});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
@@ -182,7 +185,7 @@ test('profile, locale and theme persist, catalog switches language, entries stay
   }
   await page.getByText('Add food').click();
   await page.locator('.search').fill('buckwheat');
-  await page.locator('dialog .meal-name',{hasText:'Buckwheat'}).waitFor();
+  await page.locator('dialog .meal-name',{hasText:'Buckwheat groats, roasted, cooked'}).waitFor();
   await page.keyboard.press('Escape');
   await page.getByText('Stats',{exact:true}).click();
   await page.getByText('30 days',{exact:true}).click();
@@ -201,7 +204,7 @@ test('an offline portion edit cannot resurrect a meal deleted elsewhere',async t
   await b.getByText('Повторить').waitFor();
   await b.reload();
   await b.getByText('Повторить').waitFor();
-  assert.equal(await b.locator('.ring-kcal').textContent(),'165');
+  assert.equal(await b.locator('.ring-kcal').textContent(),'138');
   await a.locator('.meal-row').click();
   await a.locator('.remove').click();
   await Promise.all([a.locator('.danger').click(),response(a,'sync')]);
@@ -209,4 +212,188 @@ test('an offline portion edit cannot resurrect a meal deleted elsewhere',async t
   const [,saved]=await Promise.all([b.getByText('Повторить').click(),response(b,'sync')]);
   assert.deepEqual((await saved.json()).state.meals,[]);
   assert.equal(await b.locator('.ring-kcal').textContent(),'0');
+});
+
+test('onboarding, a previous weight and two types of drink survive sync', async (t) => {
+  const p = await device(t, 108);
+  await open(p);
+  const dialog = p.locator('dialog');
+  await dialog.getByLabel('Пол').selectOption('m');
+  await dialog.getByLabel('Возраст').fill('30');
+  await dialog.getByLabel('Вес, кг').fill('70');
+  await dialog.getByLabel('Рост, см').fill('180');
+  await dialog.getByLabel('Активность').selectOption('1.2');
+  assert.match(await dialog.locator('.norm').textContent(), /2016/);
+  await Promise.all([dialog.locator('.primary').click(), response(p, 'sync')]);
+  await p.locator('.water-add').click();
+  await p.locator('.hydration h2 + button').click();
+  await dialog.getByText('Другой напиток').click();
+  await dialog.getByLabel('Название напитка').fill('Добрый Кола без сахара');
+  await dialog.getByLabel('Объём').fill('1500');
+  await Promise.all([dialog.locator('.primary').click(), response(p, 'sync')]);
+  await p.getByText('Статистика', { exact: true }).click();
+  await p.locator('.weight .link').click();
+  await dialog.locator('input[type=date]').fill('2025-01-02');
+  await dialog.getByLabel('Вес, кг').fill('71.5');
+  const [, saved] = await Promise.all([dialog.locator('.primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.profile.weight, 70);
+  assert.equal(state.records.weights.length, 2);
+  assert.equal(state.records.drinks.length, 2);
+  assert.equal(state.meals.length, 0);
+  assert.equal(await p.locator('.weight-chart circle').count(), 2);
+  const b = await device(t, 108);
+  await open(b);
+  await b.locator('.hydration .average', { hasText: '1750' }).waitFor();
+  assert.match(await b.locator('.hydration small').first().textContent(), /250 мл/);
+  assert.equal(await b.locator('dialog').count(), 0);
+  await b.locator('header .tools button:last-child').click();
+  await b.getByLabel('Вес, кг').fill('72.3');
+  const [, changed] = await Promise.all([b.getByLabel('Вес, кг').blur(), response(b, 'sync')]);
+  const next = (await changed.json()).state;
+  assert.equal(next.profile.weight, 72.3);
+  assert.deepEqual(
+    next.records.weights.map((w) => w.kg),
+    [71.5, 70, 72.3],
+  );
+});
+
+test('favorite, recipe yield, diary nutrition and persistence', async (t) => {
+  const p = await device(t, 109);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  await p.locator('.search').fill('Гречневая каша');
+  await p.locator('.favorite').first().click();
+  await p.getByText('Избранное', { exact: true }).click();
+  assert.equal(await p.locator('.result').count(), 1);
+  await p.getByText('Рецепты', { exact: true }).click();
+  await p.getByText('Создать рецепт').click();
+  await p.getByLabel('Название рецепта').fill('Завтрак дома');
+  for (const name of ['Гречневая каша', 'Овсяная каша']) {
+    await p.getByText('Добавить ингредиент').click();
+    await p.locator('.search').fill(name);
+    await p.locator('.meal-name').first().click();
+    await p.locator('.ingredient input').last().fill('100');
+  }
+  await p.getByLabel('Вес готового блюда').fill('150');
+  assert.match(await p.locator('.recipe-result').textContent(), /132 ккал/);
+  await Promise.all([p.getByText('Сохранить рецепт').click(), response(p, 'sync')]);
+  await p.locator('.meal-name', { hasText: 'Завтрак дома' }).click();
+  await p.locator('#grams').fill('150');
+  const [, saved] = await Promise.all([p.locator('dialog .primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.meals[0].kcal, 198);
+  assert.equal(state.records.favorites.length, 1);
+  assert.equal(state.records.recipes[0].ingredients.length, 2);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  await p.getByText('Рецепты', { exact: true }).click();
+  await p.locator('.meal-name', { hasText: 'Завтрак дома' }).waitFor();
+});
+
+test('decode an EAN-13 image locally and log a zero-calorie item with complete nutrition', async (t) => {
+  const p = await device(t, 110);
+  const code = '4006381333931';
+  await p.route('**/api/foods/off?code=' + code, (r) =>
+    r.fulfill({
+      json: {
+        items: [
+          {
+            id: 'off-' + code,
+            name: 'Test zero',
+            category: 'Open Food Facts',
+            emoji: '🥤',
+            kcal: 0,
+            fat: 0,
+            carbs: 0,
+            protein: 0,
+            defaultPortion: 100,
+            unit: 'ml',
+          },
+        ],
+      },
+    }),
+  );
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  await p.getByLabel('Сканировать штрихкод').click();
+  const image = await p.evaluate((code) => {
+    const l = [
+      '0001101',
+      '0011001',
+      '0010011',
+      '0111101',
+      '0100011',
+      '0110001',
+      '0101111',
+      '0111011',
+      '0110111',
+      '0001011',
+    ];
+    const invert = (s) => [...s].map((b) => (b === '1' ? 0 : 1)).join('');
+    const left = [...code.slice(1, 7)]
+      .map((d, i) => ('LGLLGG'[i] === 'L' ? l[d] : [...invert(l[d])].reverse().join('')))
+      .join('');
+    const bits = '101' + left + '01010' + [...code.slice(7)].map((d) => invert(l[d])).join('') + '101';
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 200;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = 'white';
+    ctx.fillRect(0, 0, 480, 200);
+    ctx.fillStyle = 'black';
+    [...bits].forEach((b, i) => {
+      if (b === '1') ctx.fillRect(50 + 4 * i, 15, 4, 170);
+    });
+    window.testEAN = c;
+    return c.toDataURL().split(',')[1];
+  }, code);
+  await p
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'ean.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64') });
+  await p.locator('.meal-name', { hasText: 'Test zero' }).click();
+  assert.equal(await p.locator('#grams').getAttribute('aria-label'), 'Порция, мл');
+  await p.locator('#grams').fill('1500');
+  const [, saved] = await Promise.all([p.locator('dialog .primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.meals[0].kcal, 0);
+  assert.equal(state.meals[0].unit, 'ml');
+  // Repeat with a real MediaStream backed by the same generated canvas.
+  await p.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const c = window.testEAN;
+      const stream = c.captureStream(10);
+      window.testTrack = stream.getVideoTracks()[0];
+      const id = setInterval(() => {
+        if (window.testTrack.readyState === 'ended') return clearInterval(id);
+        c.getContext('2d').fillRect(50, 15, 4, 170);
+      }, 80);
+      return stream;
+    };
+  });
+  await p.locator('.nutrition .primary').click();
+  await p.getByLabel('Сканировать штрихкод').click();
+  await p.locator('.meal-name', { hasText: 'Test zero' }).waitFor();
+  assert.equal(await p.evaluate(() => window.testTrack.readyState), 'ended');
+});
+
+test('save custom nutrition per portion as a reusable favorite', async (t) => {
+  const p = await device(t, 111);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  await p.getByText('Ввести блюдо вручную').click();
+  await p.getByPlaceholder(/овсянка/).fill('Мой хлеб');
+  await p.locator('#grams').fill('40');
+  await p.locator('dialog select').selectOption('portion');
+  for (const [i, n] of [100, 4, 2, 16].entries()) await p.locator('.grid4 input').nth(i).fill(String(n));
+  await p.getByLabel('Сохранить в избранное').check();
+  const [, saved] = await Promise.all([p.locator('dialog .primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.records.favorites[0].kcal, 250);
+  assert.equal(state.records.favorites[0].protein, 10);
+  await p.locator('.nutrition .primary').click();
+  await p.getByText('Избранное', { exact: true }).click();
+  await p.locator('.meal-name', { hasText: 'Мой хлеб' }).click();
+  await p.locator('#grams').fill('80');
+  assert.equal(await p.locator('.preview-macros b').first().textContent(), '200');
 });

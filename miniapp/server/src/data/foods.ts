@@ -1,64 +1,194 @@
-import type { FoodItem } from "../shared/types.js";
-export const FOODS: FoodItem[] = [
-  // Каши, хлеб, гарниры
-  { id: 'oatmeal', name: 'Овсяная каша на воде', emoji: '🥣', category: 'Гарниры', kcal: 88, protein: 3, fat: 1.7, carbs: 15, defaultPortion: 250 },
-  { id: 'oatmeal-milk', name: 'Овсяная каша на молоке', emoji: '🥣', category: 'Гарниры', kcal: 104, protein: 4.1, fat: 3.2, carbs: 14.2, defaultPortion: 250 },
-  { id: 'buckwheat', name: 'Гречневая каша', emoji: '🌾', category: 'Гарниры', kcal: 110, protein: 4.2, fat: 1.1, carbs: 21.3, defaultPortion: 200 },
-  { id: 'rice', name: 'Рис отварной', emoji: '🍚', category: 'Гарниры', kcal: 116, protein: 2.2, fat: 0.5, carbs: 24.9, defaultPortion: 200 },
-  { id: 'pasta', name: 'Макароны отварные', emoji: '🍝', category: 'Гарниры', kcal: 112, protein: 3.5, fat: 0.4, carbs: 23.2, defaultPortion: 200 },
-  { id: 'potato-boiled', name: 'Картофель отварной', emoji: '🥔', category: 'Гарниры', kcal: 82, protein: 2, fat: 0.4, carbs: 16.7, defaultPortion: 250 },
-  { id: 'mashed-potato', name: 'Картофельное пюре', emoji: '🥔', category: 'Гарниры', kcal: 106, protein: 2.6, fat: 5.4, carbs: 11.9, defaultPortion: 250 },
-  { id: 'bread-r', name: 'Хлеб ржаной', emoji: '🍞', category: 'Хлеб', kcal: 259, protein: 6.6, fat: 1.2, carbs: 33.4, defaultPortion: 30 },
-  { id: 'bread-w', name: 'Хлеб белый', emoji: '🥖', category: 'Хлеб', kcal: 265, protein: 7.7, fat: 1, carbs: 48.8, defaultPortion: 30 },
-  { id: 'toast-butter', name: 'Тост с маслом', emoji: '🍞', category: 'Хлеб', kcal: 310, protein: 6.5, fat: 14, carbs: 38, defaultPortion: 40 },
+import { foodMatcher, searchText } from '../shared/food-search.js';
+import { createRequire } from 'node:module';
+import type { FoodItem } from '../shared/types.js';
 
-  // Белок
-  { id: 'chicken-breast', name: 'Куриная грудка варёная', emoji: '🍗', category: 'Мясо', kcal: 137, protein: 29.8, fat: 1.6, carbs: 0, defaultPortion: 150 },
-  { id: 'chicken-fried', name: 'Курица жареная', emoji: '🍗', category: 'Мясо', kcal: 215, protein: 26, fat: 12, carbs: 0.5, defaultPortion: 150 },
-  { id: 'beef', name: 'Говядина отварная', emoji: '🥩', category: 'Мясо', kcal: 254, protein: 25.8, fat: 16.8, carbs: 0, defaultPortion: 150 },
-  { id: 'pork', name: 'Свинина отварная', emoji: '🥩', category: 'Мясо', kcal: 287, protein: 24.5, fat: 20.6, carbs: 0, defaultPortion: 150 },
-  { id: 'cutlet', name: 'Котлета куриная', emoji: '🥩', category: 'Мясо', kcal: 222, protein: 20.5, fat: 13, carbs: 6.5, defaultPortion: 100 },
-  { id: 'salmon', name: 'Лосось', emoji: '🐟', category: 'Рыба', kcal: 202, protein: 20, fat: 13.5, carbs: 0, defaultPortion: 150 },
-  { id: 'cod', name: 'Треска', emoji: '🐟', category: 'Рыба', kcal: 78, protein: 17.8, fat: 0.7, carbs: 0, defaultPortion: 150 },
-  { id: 'tuna-can', name: 'Тунец консервированный', emoji: '🐟', category: 'Рыба', kcal: 116, protein: 24, fat: 1.5, carbs: 0, defaultPortion: 100 },
-  { id: 'egg', name: 'Яйцо куриное', emoji: '🥚', category: 'Белок', kcal: 157, protein: 12.7, fat: 11.5, carbs: 0.7, defaultPortion: 50 },
-  { id: 'omelet', name: 'Омлет', emoji: '🍳', category: 'Белок', kcal: 198, protein: 11, fat: 16, carbs: 1.6, defaultPortion: 150 },
-  { id: 'cottage-cheese', name: 'Творог 5%', emoji: '🧀', category: 'Молочное', kcal: 121, protein: 17.2, fat: 5, carbs: 1.8, defaultPortion: 150 },
-  { id: 'kefir', name: 'Кефир 1%', emoji: '🥛', category: 'Молочное', kcal: 40, protein: 3, fat: 1, carbs: 4, defaultPortion: 250 },
-  { id: 'milk', name: 'Молоко 2.5%', emoji: '🥛', category: 'Молочное', kcal: 52, protein: 2.9, fat: 2.5, carbs: 4.7, defaultPortion: 250 },
-  { id: 'yogurt', name: 'Йогурт натуральный 2%', emoji: '🍶', category: 'Молочное', kcal: 60, protein: 4.3, fat: 2, carbs: 6.2, defaultPortion: 150 },
-  { id: 'cheese', name: 'Сыр российский', emoji: '🧀', category: 'Молочное', kcal: 363, protein: 24.1, fat: 29.5, carbs: 0.5, defaultPortion: 30 },
-
-  // Супы
-  { id: 'borscht', name: 'Борщ', emoji: '🍲', category: 'Супы', kcal: 49, protein: 1.6, fat: 2.2, carbs: 5.5, defaultPortion: 300 },
-  { id: 'chicken-soup', name: 'Куриный суп с лапшой', emoji: '🍜', category: 'Супы', kcal: 48, protein: 3.3, fat: 1.4, carbs: 5.5, defaultPortion: 300 },
-
-  // Салаты и овощи
-  { id: 'caesar', name: 'Салат Цезарь', emoji: '🥗', category: 'Салаты', kcal: 140, protein: 5.6, fat: 11, carbs: 4.6, defaultPortion: 200 },
-  { id: 'vc-salad', name: 'Салат из огурцов и помидоров', emoji: '🥗', category: 'Салаты', kcal: 55, protein: 1.2, fat: 4.5, carbs: 3.5, defaultPortion: 200 },
-  { id: 'olivier', name: 'Салат Оливье', emoji: '🥗', category: 'Салаты', kcal: 127, protein: 3.9, fat: 9.7, carbs: 6.3, defaultPortion: 200 },
-  { id: 'cucumber', name: 'Огурец', emoji: '🥒', category: 'Овощи', kcal: 14, protein: 0.6, fat: 0.1, carbs: 2.8, defaultPortion: 100 },
-  { id: 'tomato', name: 'Помидор', emoji: '🍅', category: 'Овощи', kcal: 18, protein: 0.9, fat: 0.2, carbs: 2.8, defaultPortion: 100 },
-  { id: 'banana', name: 'Банан', emoji: '🍌', category: 'Фрукты', kcal: 95, protein: 1.5, fat: 0.1, carbs: 21, defaultPortion: 120 },
-  { id: 'apple', name: 'Яблоко', emoji: '🍎', category: 'Фрукты', kcal: 46, protein: 0.4, fat: 0.4, carbs: 9.8, defaultPortion: 150 },
-  { id: 'orange', name: 'Апельсин', emoji: '🍊', category: 'Фрукты', kcal: 42, protein: 0.8, fat: 0.2, carbs: 8.1, defaultPortion: 130 },
-
-  // Перекусы и сладкое
-  { id: 'chocolate', name: 'Шоколад молочный', emoji: '🍫', category: 'Сладкое', kcal: 554, protein: 9.8, fat: 34.7, carbs: 55.7, defaultPortion: 30 },
-  { id: 'cookie', name: 'Печенье овсяное', emoji: '🍪', category: 'Сладкое', kcal: 437, protein: 6.5, fat: 14.4, carbs: 71.8, defaultPortion: 40 },
-  { id: 'nuts', name: 'Грецкие орехи', emoji: '🌰', category: 'Орехи', kcal: 654, protein: 15.2, fat: 65.2, carbs: 7, defaultPortion: 30 },
-  { id: 'almonds', name: 'Миндаль', emoji: '🌰', category: 'Орехи', kcal: 579, protein: 21.2, fat: 50, carbs: 19.7, defaultPortion: 30 },
-  { id: 'popcorn', name: 'Попкорн', emoji: '🍿', category: 'Перекус', kcal: 387, protein: 11, fat: 4.5, carbs: 78, defaultPortion: 30 },
-  { id: 'chips', name: 'Чипсы', emoji: '🥔', category: 'Перекус', kcal: 529, protein: 6.1, fat: 32.5, carbs: 52.9, defaultPortion: 50 },
-  { id: 'pizza', name: 'Пицца Маргарита', emoji: '🍕', category: 'Перекус', kcal: 250, protein: 11, fat: 8.5, carbs: 32, defaultPortion: 150 },
-  { id: 'burger', name: 'Гамбургер', emoji: '🍔', category: 'Фастфуд', kcal: 295, protein: 17, fat: 14, carbs: 27, defaultPortion: 150 },
-  { id: 'fries', name: 'Картофель фри', emoji: '🍟', category: 'Фастфуд', kcal: 276, protein: 3.7, fat: 13.5, carbs: 34.2, defaultPortion: 100 },
-  { id: 'sushi-roll', name: 'Ролл с лососем (Филадельфия)', emoji: '🍣', category: 'Фастфуд', kcal: 172, protein: 6.5, fat: 7.5, carbs: 18.5, defaultPortion: 100 },
-
-  // Напитки
-  { id: 'cola', name: 'Кола', emoji: '🥤', category: 'Напитки', kcal: 42, protein: 0, fat: 0, carbs: 10.6, defaultPortion: 330 },
-  { id: 'juice', name: 'Яблочный сок', emoji: '🧃', category: 'Напитки', kcal: 45, protein: 0.1, fat: 0.1, carbs: 10.9, defaultPortion: 250 },
-  { id: 'coffee-milk', name: 'Капучино без сахара', emoji: '☕', category: 'Напитки', kcal: 42, protein: 2.1, fat: 1.7, carbs: 4.1, defaultPortion: 250 },
-  { id: 'latte-sugar', name: 'Латте с сахаром', emoji: '☕', category: 'Напитки', kcal: 58, protein: 2.4, fat: 2.1, carbs: 7.4, defaultPortion: 300 },
+// Row numbers refer to the pinned 1.0.0 snapshot. Nutrition values come from the file.
+// Food nutrition data from TempoLife (tempolife.app), CC-BY-4.0. USDA SR Legacy is public domain.
+interface Row {
+  name: string;
+  source: string | null;
+  kcal_per_100g: number;
+  protein_g: number;
+  fat_g: number;
+  carbs_g: number;
+}
+const { foods }: { foods: Row[] } = createRequire(import.meta.url)('tempo-food-db');
+const labels: [number, string, string?, string?, number?][] = [
+  [61, 'Овсяная каша', 'oatmeal', '🥣', 250],
+  [7003, 'Гречневая каша', 'buckwheat', '🌾', 200],
+  [7187, 'Рис белый отварной', 'rice', '🍚', 150],
+  [3764, 'Куриная грудка', undefined, '🍗', 150],
+  [5503, 'Яйцо вкрутую', undefined, '🥚', 50],
+  [5836, 'Яблоко красное', 'apple', '🍎', 150],
+  [5879, 'Банан', 'banana', '🍌', 120],
+  [6619, 'Салат Цезарь', 'caesar', '🥗', 200],
+  [629, 'Капучино', 'coffee-milk', '☕', 200],
+  [22, 'Сырники', undefined, '🥞', 150],
+  [303, 'Овсяная каша на молоке', 'oatmeal-milk', '🥣', 250],
+  [0, 'Картофель запечённый'],
+  [2, 'Ячневая каша'],
+  [3, 'Ягодный джем'],
+  [7, 'Картофель отварной'],
+  [8, 'Борщ'],
+  [9, 'Тушёная капуста'],
+  [13, 'Пирог с капустой'],
+  [14, 'Куриная котлета'],
+  [15, 'Куриное филе на гриле'],
+  [16, 'Куриный суп'],
+  [18, 'Колбаса холодного копчения'],
+  [35, 'Рыбная котлета'],
+  [37, 'Яичница'],
+  [38, 'Картофель жареный'],
+  [40, 'Имбирное печенье'],
+  [41, 'Глазированный сырок'],
+  [46, 'Кефир 2,5%'],
+  [48, 'Грибы маринованные'],
+  [49, 'Картофельное пюре'],
+  [50, 'Фрикадельки в соусе'],
+  [51, 'Холодец'],
+  [52, 'Мясной пирог'],
+  [54, 'Мясной суп'],
+  [55, 'Молоко 2,5%'],
+  [56, 'Молоко 3,5%'],
+  [60, 'Овсяное печенье'],
+  [62, 'Курица запечённая'],
+  [63, 'Гороховый суп'],
+  [64, 'Пельмени'],
+  [65, 'Пельмени со сметаной'],
+  [66, 'Огурец маринованный'],
+  [68, 'Котлета из свинины'],
+  [73, 'Ржаной хлеб'],
+  [75, 'Лосось солёный'],
+  [77, 'Бутерброд с ветчиной'],
+  [79, 'Манная каша'],
+  [82, 'Копчёная колбаса'],
+  [83, 'Солянка'],
+  [88, 'Компот'],
+  [89, 'Тост'],
+  [95, 'Банановые блины'],
+  [293, 'Пудинг с чиа'],
+  [295, 'Кукурузные хлопья'],
+  [297, 'Гранола'],
+  [300, 'Мюсли'],
+  [305, 'Блины'],
+  [377, 'Американо'],
+  [627, 'Чёрный кофе'],
+  [628, 'Чёрный чай'],
+  [639, 'Эспрессо'],
+  [642, 'Зелёный чай'],
+  [645, 'Латте'],
+  [663, 'Треска приготовленная'],
+  [928, 'Лосось запечённый'],
+  [933, 'Лосось сырой'],
+  [939, 'Форель запечённая'],
+  [941, 'Тунец консервированный в масле'],
+  [942, 'Тунец в собственном соку'],
+  [947, 'Картофель фри'],
+  [1038, 'Драники'],
+  [1106, 'Кетчуп'],
+  [1173, 'Соус терияки'],
+  [1262, 'Нут отварной'],
+  [1295, 'Чечевица красная отварная'],
+  [1367, 'Фасоль красная отварная'],
+  [1493, 'Руккола'],
+  [1662, 'Помидоры черри'],
+  [1732, 'Огурец свежий'],
+  [1762, 'Чеснок'],
+  [1775, 'Капуста белокочанная'],
+  [1782, 'Салат айсберг'],
+  [1883, 'Лук репчатый'],
+  [2014, 'Болгарский перец красный'],
+  [2142, 'Томатная паста'],
+  [2154, 'Помидор свежий'],
+  [2246, 'Багет'],
+  [2379, 'Чиабатта'],
+  [2381, 'Булочка с корицей'],
+  [2680, 'Пита'],
+  [2751, 'Пшеничный хлеб'],
+  [2752, 'Белый хлеб'],
+  [3645, 'Говяжья вырезка'],
+  [3854, 'Куриная ножка'],
+  [3954, 'Куриное крыло'],
+  [4075, 'Говяжий фарш 15%'],
+  [4077, 'Куриный фарш'],
+  [4403, 'Постная свинина'],
+  [4873, 'Грудка индейки'],
+  [5229, 'Чизкейк'],
+  [5453, 'Тирамису'],
+  [5462, 'Омлет с сыром'],
+  [5477, 'Яичный белок'],
+  [5494, 'Яичный желток'],
+  [5513, 'Яйцо куриное'],
+  [5518, 'Масло сливочное'],
+  [5525, 'Сыр чеддер'],
+  [5620, 'Сгущённое молоко'],
+  [5621, 'Творог 0%'],
+  [5622, 'Творог 4%'],
+  [5651, 'Сыр фета'],
+  [5656, 'Греческий йогурт'],
+  [5739, 'Сыр моцарелла'],
+  [5742, 'Сыр пармезан'],
+  [5755, 'Сметана 10%'],
+  [5756, 'Сметана 20%'],
+  [5763, 'Ванильное мороженое'],
+  [5772, 'Йогурт 2%'],
+  [5858, 'Абрикос'],
+  [5920, 'Черешня'],
+  [5990, 'Виноград зелёный'],
+  [6019, 'Лимон'],
+  [6057, 'Апельсин'],
+  [6082, 'Персик'],
+  [6100, 'Груша'],
+  [6191, 'Клубника'],
+  [6203, 'Миндаль'],
+  [6210, 'Кешью'],
+  [6213, 'Семена чиа'],
+  [6217, 'Фундук'],
+  [6317, 'Арахис'],
+  [6385, 'Грецкий орех'],
+  [6530, 'Оливковое масло лёгкое'],
+  [6612, 'Подсолнечное масло'],
+  [6623, 'Греческий салат'],
+  [6647, 'Чипсы картофельные'],
+  [6811, 'Куриный суп с лапшой'],
+  [6985, 'Овощной суп'],
+  [6996, 'Рис басмати отварной'],
+  [7004, 'Гречневая крупа сухая'],
+  [7128, 'Овсяные хлопья сухие'],
+  [7188, 'Рис белый сухой'],
+  [7238, 'Чизбургер'],
+  [7405, 'Гамбургер'],
+  [7549, 'Пицца Маргарита'],
 ];
-
+const curated = new Map(labels.map((row) => [row[0], row]));
+function item(i: number): FoodItem {
+  const row = foods[i];
+  const [, name, id, emoji, defaultPortion] = curated.get(i) ?? [];
+  return {
+    id: id ?? 'tempo1-' + i,
+    name: name ?? row.name,
+    englishName: row.name,
+    emoji: emoji ?? '🍽️',
+    category: row.source === 'usda_sr_legacy' ? 'USDA SR Legacy · TempoLife' : 'TempoLife',
+    defaultPortion: defaultPortion ?? 100,
+    kcal: row.kcal_per_100g,
+    protein: row.protein_g,
+    fat: row.fat_g,
+    carbs: row.carbs_g,
+  };
+}
+export const FOODS = labels.map(([i]) => item(i));
+const all = [...FOODS, ...foods.flatMap((_, i) => (curated.has(i) ? [] : [item(i)]))].filter(
+  (f) =>
+    [f.kcal, f.protein, f.fat, f.carbs].every((n) => Number.isFinite(n) && n >= 0) &&
+    f.kcal <= 950 &&
+    Math.max(f.protein, f.fat, f.carbs) <= 100,
+);
+const index = all.map((food) => ({ food, text: searchText(food) }));
+export function searchReference(query: string, limit: number) {
+  const match = foodMatcher(query);
+  return index
+    .filter((r) => match(r.text))
+    .slice(0, limit)
+    .map((r) => r.food);
+}

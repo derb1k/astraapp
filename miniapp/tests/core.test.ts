@@ -8,7 +8,8 @@ import { pull, push } from '../src/lib/api';
 import type { MealEntry } from '../src/lib/types';
 
 vi.mock('../src/lib/api', () => ({ pull: vi.fn(), push: vi.fn(), setStatus: vi.fn() }));
-const food = searchFoods('Гречневая каша')[0];
+// Historical portion used by existing clients before the reference catalog update.
+const food = {...searchFoods('Гречневая каша')[0],kcal:110,protein:4.2,fat:1.1,carbs:21.3};
 const meal: MealEntry = {
   ...food, id: 'm', foodId: food.id, date: '2026-03-01', time: '10:00', grams: 100, mealType: 'breakfast',
 };
@@ -17,6 +18,11 @@ describe('portion units', () => {
   it.each([[50,55],[100,110],[150,165],[200,220],[300,330]])('%i g', (g, kcal) => {
     expect(convertValues(food, g, '100', 'portion').kcal).toBe(kcal);
     expect(convertValues({...food, kcal}, g, 'portion', 'portion').kcal).toBe(kcal);
+  });
+  it('keeps the original precision of a small serving when resizing a saved recipe',()=>{
+    const per100={kcal:112.3,protein:2.45,fat:1.04,carbs:23.2};
+    const small={...meal,foodId:'recipe-1',per100,grams:1,...convertValues(per100,1,'100','portion')};
+    expect(convertValues(portionSource(small),200,'100','portion')).toEqual({kcal:225,protein:4.9,fat:2.1,carbs:46.4});
   });
   it('rounds macros once', () => {
     expect(convertValues(food, 200, '100', 'portion')).toEqual({ kcal: 220, protein: 8.4, fat: 2.2, carbs: 42.6 });
@@ -137,5 +143,38 @@ describe('meal corrections', () => {
     const journal = {base:{...defaults, meals:[meal]},pending:[{update:updated},{update:updated}]};
     expect(materialize(journal).meals).toEqual([updated]);
     expect(materialize({...journal,base:defaults}).meals).toEqual([]);
+  });
+});
+
+describe('personal history', () => {
+  it('replays independent changes once and preserves the latest dated weight across devices', () => {
+    const base = {
+      ...defaults,
+      records: { ...defaults.records, weights: [{ id: 'a', date: '2026-03-05', kg: 72, at: 1 }] },
+    };
+    const pending: Journal['pending'] = [
+      { collection: 'weights', value: { id: 'b', date: '2026-02-01', kg: 75, at: 2 } },
+      { collection: 'drinks', value: { id: 'c', date: meal.date, water: true, name: 'water', ml: 250 } },
+      { collection: 'favorites', value: food },
+    ];
+    const first = materialize({ base, pending });
+    expect(materialize({ base: first, pending })).toEqual(first);
+    expect(first.records.weights.map((w) => w.kg)).toEqual([75, 72]);
+    expect(first.profile.weight).toBe(72);
+    expect(base.records.weights).toHaveLength(1);
+    expect(base.records.drinks).toHaveLength(0);
+    expect(first.pet.xp).toBe(0);
+  });
+  it('keeps an older profile value without inventing a date or charting the default weight', () => {
+    const pending: Journal['pending'] = [
+      { collection: 'weights', value: { id: 'b', date: meal.date, kg: 74, at: 2 } },
+    ];
+    const migrated = materialize({
+      base: { ...defaults, records: undefined, profile: { ...defaults.profile, weight: 72 } },
+      pending,
+    });
+    expect(migrated.profile.previousWeight).toBe(72);
+    expect(migrated.records.weights).toHaveLength(1);
+    expect(materialize({ base: defaults, pending }).profile.previousWeight).toBeUndefined();
   });
 });

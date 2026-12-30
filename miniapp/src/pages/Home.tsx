@@ -1,3 +1,4 @@
+import { Drinks } from '../components/Tracking';
 import { useEffect, useState } from 'react';
 import { useStore } from '../lib/store';
 import { dailyNorm, macroNorm, todayISO, type MealType } from '../lib/types';
@@ -137,36 +138,39 @@ export default function Home({ today, open, onDiary, onPets, notify }: Props) {
         )}
         <Meals entries={entries.filter((m) => filter === 'all' || filter === m.mealType)} open={open} />
       </section>
-      <section className="card streak">
-        <div className="line">
-          <h2>{t('Моя серия', 'My streak')}</h2>
-          <b>
-            <Icon name="fire" />
-            {dayCount(streak())}
-          </b>
-        </div>
-        <div className="days">
-          {Array.from({ length: 7 }, (_, i) => {
-            const date = new Date(today + 'T12:00:00');
-            date.setDate(date.getDate() + i - 6);
-            const done = dates.has(todayISO(date));
-            return (
-              <span
-                key={i}
-                aria-label={dateLabel(date) + (done ? t(' с записью', ' logged') : t(' без записи', ' empty'))}
-              >
-                {dateLabel(date, { weekday: 'short' })}
-                <i className={done ? 'done' : ''}>{done ? <Icon name="check" size={17} /> : date.getDate()}</i>
-              </span>
-            );
-          })}
-        </div>
-        <p>
-          {streak() >= 7
-            ? t('Целая неделя записей!', 'A full week of entries!')
-            : t('Для серии хватит одной записи в день.', 'One entry a day keeps your streak going.')}
-        </p>
-      </section>
+      <div className="stack">
+        <Drinks date={today} />
+        <section className="card streak">
+          <div className="line">
+            <h2>{t('Моя серия', 'My streak')}</h2>
+            <b>
+              <Icon name="fire" />
+              {dayCount(streak())}
+            </b>
+          </div>
+          <div className="days">
+            {Array.from({ length: 7 }, (_, i) => {
+              const date = new Date(today + 'T12:00:00');
+              date.setDate(date.getDate() + i - 6);
+              const done = dates.has(todayISO(date));
+              return (
+                <span
+                  key={i}
+                  aria-label={dateLabel(date) + (done ? t(' с записью', ' logged') : t(' без записи', ' empty'))}
+                >
+                  {dateLabel(date, { weekday: 'short' })}
+                  <i className={done ? 'done' : ''}>{done ? <Icon name="check" size={17} /> : date.getDate()}</i>
+                </span>
+              );
+            })}
+          </div>
+          <p>
+            {streak() >= 7
+              ? t('Целая неделя записей!', 'A full week of entries!')
+              : t('Для серии хватит одной записи в день.', 'One entry a day keeps your streak going.')}
+          </p>
+        </section>
+      </div>
     </div>
   );
 }

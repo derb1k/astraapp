@@ -1,5 +1,12 @@
 import type { MealType, UserProfile } from '../../server/src/shared/types';
-export type { FoodItem, MealEntry, MealType, UserProfile, PetState, PetSpecies } from '../../server/src/shared/types';
+export type {
+  FoodItem,
+  MealEntry,
+  MealType,
+  UserProfile,
+  PetState,
+  PetSpecies,
+} from '../../server/src/shared/types';
 
 export const MEAL_TYPES: Record<MealType, { label: string; emoji: string }> = {
   breakfast: { label: 'Завтрак', emoji: '🌅' },
@@ -32,7 +39,6 @@ export function macroNorm(p: UserProfile): { protein: number; fat: number; carbs
 }
 
 export function todayISO(d = new Date()): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
-    d.getDate(),
-  ).padStart(2, '0')}`;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+export type { Drink, Measurement, Recipe, Ingredient, RecordsData } from '../../server/src/shared/types';

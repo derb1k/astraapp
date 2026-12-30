@@ -1,3 +1,5 @@
+import { validRecords } from './shared/records.js';
+import { searchReference } from './data/foods.js';
 /**
  * FoodiePet API (Этап 7). Fastify + Storage (Postgres в проде / Memory в dev).
  * Эндпоинты: POST /api/auth, GET /api/state, POST /api/sync, GET /api/foods/search.
@@ -21,29 +23,17 @@ const BOT_TOKEN = process.env.BOT_TOKEN ?? '';
 const DEV_MODE = process.env.DEV_MODE === '1'; // отключает проверку подписи initData
 const DATABASE_URL = process.env.DATABASE_URL ?? '';
 
-const foods: unknown[] = JSON.parse(
-  readFileSync(new URL('./data/foods.json', import.meta.url), 'utf8'),
-);
-
 async function createStorage(): Promise<Storage> {
   if (DATABASE_URL) {
     const { default: postgres } = await import('postgres');
     const sql = postgres(DATABASE_URL, { max: 5 });
-    const db = new PostgresDb(sql, foods);
-    try {
-      await sql`CREATE EXTENSION IF NOT EXISTS pg_trgm`;
-      await sql.unsafe(PostgresDb.SCHEMA);
-      await db.initFoods(foods as never);
-      console.log('[storage] PostgreSQL готов');
-    } catch (e) {
-      console.warn('[storage] не удалось инициализировать PG-схему (нужны права на pg_trgm?):', (e as Error).message);
-      await sql.unsafe(PostgresDb.SCHEMA.replace('CREATE INDEX IF NOT EXISTS foods_name_trgm_idx ON foods USING gin (name gin_trgm_ops);', ''));
-      await db.initFoods(foods as never);
-    }
+    const db = new PostgresDb(sql);
+    await sql.unsafe(PostgresDb.SCHEMA);
+    console.log('[storage] PostgreSQL готов');
     return db;
   }
   console.log('[storage] MemoryDb (dev-режим, без PostgreSQL)');
-  return new MemoryDb('./.data/db.json', foods);
+  return new MemoryDb('./.data/db.json');
 }
 
 /* ---------- валидация присылаемого состояния ---------- */
@@ -60,23 +50,51 @@ function validateState(body: unknown): SyncPayload {
   if (!b || typeof b !== 'object') throw bad('тело должно быть объектом');
 
   if (!Array.isArray(b.meals) || b.meals.length > 5000) throw bad('meals: массив до 5000 записей');
-  if (new Set(b.meals.map(m => m?.id)).size !== b.meals.length) throw bad('duplicate meal id');
+  if (new Set(b.meals.map((m) => m?.id)).size !== b.meals.length) throw bad('duplicate meal id');
   for (const m of b.meals as MealEntry[]) {
     if (!m || typeof m.id !== 'string' || typeof m.name !== 'string') throw bad('meal: неверная структура');
-    if (typeof m.time !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(m.date) || !Number.isFinite(Date.parse(m.date)) || new Date(m.date).toISOString().slice(0,10) !== m.date) throw bad('meal.date: формат YYYY-MM-DD');
+    if (
+      typeof m.time !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(m.date) ||
+      !Number.isFinite(Date.parse(m.date)) ||
+      new Date(m.date).toISOString().slice(0, 10) !== m.date
+    )
+      throw bad('meal.date: формат YYYY-MM-DD');
+    if (m.unit !== undefined && m.unit !== 'ml' && m.unit !== 'g') throw bad('meal.unit');
+    if (m.source !== undefined && typeof m.source !== 'string') throw bad('meal.source');
     if (!MEAL_TYPES.includes(m.mealType)) throw bad('meal.mealType недопустим');
     for (const k of ['grams', 'kcal', 'protein', 'fat', 'carbs'] as const) {
+      if (
+        k !== 'grams' &&
+        m.per100 !== undefined &&
+        (!m.per100 || !Number.isFinite(m.per100[k]) || m.per100[k] < 0)
+      )
+        throw bad('meal.per100');
       const v = m[k];
-      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100000) throw bad(`meal.${k}: число 0..100000`);
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100000)
+        throw bad(`meal.${k}: число 0..100000`);
     }
   }
 
+  if (b.records !== undefined && !validRecords(b.records)) throw bad('invalid records');
   const p = b.profile as UserProfile;
   if (b.profile === null || b.profile === undefined) {
     // профиль ещё не заполнен — разрешаем синхронизацию только приёмов пищи
     if (b.pet !== null && b.pet !== undefined) throw bad('pet без profile не допускается');
-    return { meals: b.meals, profile: null, pet: null, savedAt: String(b.savedAt ?? new Date().toISOString()) };
+    return {
+      records: b.records,
+      meals: b.meals,
+      profile: null,
+      pet: null,
+      savedAt: String(b.savedAt ?? new Date().toISOString()),
+    };
   }
+  if (
+    p.previousWeight !== undefined &&
+    (!Number.isFinite(p.previousWeight) || p.previousWeight < 25 || p.previousWeight > 350)
+  )
+    throw bad('invalid previous weight');
+  if (p.setupComplete !== undefined && typeof p.setupComplete !== 'boolean') throw bad('invalid profile');
   if (![p.age, p.weight, p.height, p.activity].every(Number.isFinite)) throw bad('profile numbers');
   if (!['m', 'f'].includes(p.gender)) throw bad('profile.gender');
   if (!(p.age >= 10 && p.age <= 100)) throw bad('profile.age 10..100');
@@ -93,9 +111,18 @@ function validateState(body: unknown): SyncPayload {
   if (!(typeof pet.xp === 'number' && pet.xp >= 0 && pet.xp <= 1_000_000)) throw bad('pet.xp');
   if (!(typeof pet.mood === 'number' && pet.mood >= 0 && pet.mood <= 100)) throw bad('pet.mood');
 
-  if (pet.achievements !== undefined && (!Array.isArray(pet.achievements) ||
-      !pet.achievements.every(id => typeof id === 'string'))) throw bad('pet.achievements');
-  return { meals: b.meals, profile: p, pet, savedAt: String(b.savedAt ?? new Date().toISOString()) };
+  if (
+    pet.achievements !== undefined &&
+    (!Array.isArray(pet.achievements) || !pet.achievements.every((id) => typeof id === 'string'))
+  )
+    throw bad('pet.achievements');
+  return {
+    records: b.records,
+    meals: b.meals,
+    profile: p,
+    pet,
+    savedAt: String(b.savedAt ?? new Date().toISOString()),
+  };
 }
 
 /* ---------- сервер ---------- */
@@ -116,13 +143,18 @@ app.post<{ Body: { initData?: string } }>('/api/auth', async (req, reply) => {
   } else if (BOT_TOKEN) {
     tgUser = validateInitData(raw, BOT_TOKEN);
   }
-  if (!tgUser || !Number.isSafeInteger(tgUser.id) || tgUser.id <= 0) return reply.code(401).send({ error: 'invalid init data' });
+  if (!tgUser || !Number.isSafeInteger(tgUser.id) || tgUser.id <= 0)
+    return reply.code(401).send({ error: 'invalid init data' });
 
   const user = await storage.upsertUser(tgUser.id, tgUser.username, tgUser.firstName);
   const token = newSessionToken();
   await storage.createSession(hashToken(token), user.id);
   const state = await storage.getState(user.id);
-  return { token, user: { id: user.id, tgId: tgUser.id, tgUsername: user.username, firstName: user.firstName }, state };
+  return {
+    token,
+    user: { id: user.id, tgId: tgUser.id, tgUsername: user.username, firstName: user.firstName },
+    state,
+  };
 });
 
 async function authed(req: { headers: Record<string, string | string[] | undefined> }): Promise<string> {
@@ -143,12 +175,18 @@ function validateProgress(state: SyncPayload, current: SyncPayload | null) {
   }
   const input = state.pet;
   let pet: PetState = {
-    name: input.name, species: input.species, xp: 0, mood: input.mood,
+    name: input.name,
+    species: input.species,
+    xp: 0,
+    mood: input.mood,
     achievements: current?.pet?.achievements ?? [],
     petsCount: current?.pet?.petsCount ?? 0,
     petting: current?.pet?.petting ?? {},
   };
-  if (input.petting !== undefined && (!input.petting || typeof input.petting !== 'object' || Array.isArray(input.petting)))
+  if (
+    input.petting !== undefined &&
+    (!input.petting || typeof input.petting !== 'object' || Array.isArray(input.petting))
+  )
     throw bad('pet.petting');
   const now = Date.now();
   for (const [day, count] of Object.entries(input.petting ?? {})) {
@@ -187,12 +225,13 @@ app.post<{ Body: unknown }>('/api/sync', async (req, reply) => {
       return reply.code(428).send({ error: 'baseRevision required' });
     const state = validateState(req.body);
     const current = await storage.getState(userId);
-    if (expected !== (current ? current.revision ?? 0 : null))
+    if (expected !== (current ? (current.revision ?? 0) : null))
       return reply.code(409).send({ error: 'state changed' });
+    if (!state.records && current?.records) state.records = current.records;
     validateProgress(state, current);
     state.revision = (expected ?? 0) + 1;
     state.savedAt = new Date().toISOString();
-    if (!await storage.putState(userId, state, expected))
+    if (!(await storage.putState(userId, state, expected)))
       return reply.code(409).send({ error: 'state changed' });
     return { ok: true, state };
   } catch (e) {
@@ -203,7 +242,7 @@ app.post<{ Body: unknown }>('/api/sync', async (req, reply) => {
 
 app.get<{ Querystring: { q?: string; limit?: string } }>('/api/foods/search', async (req) => {
   const limit = Math.min(Number(req.query.limit ?? 30) || 30, 100);
-  return { items: await storage.searchFoods(req.query.q ?? '', limit) };
+  return { items: searchReference(String(req.query.q ?? '').slice(0, 100), Math.max(1, limit)) };
 });
 
 // расширенный поиск по Open Food Facts (миллионы магазинных товаров со штрихкодами)
@@ -212,22 +251,22 @@ registerOFF(app);
 // статика собранного фронта (прод: один сервис раздаёт и API, и Mini App)
 try {
   const fastifyStatic = (await import('@fastify/static')).default;
-  
+
   // В Dockerfile мы копируем фронтенд в папку client-dist внутри dist
   const staticRoot = join(__dirname, 'client-dist');
-  
+
   console.log('[static] 🔍 Проверяем путь к фронтенду:', staticRoot);
-  
+
   try {
     // Проверяем, существует ли index.html по этому пути
     readFileSync(join(staticRoot, 'index.html'), 'utf8');
     console.log('[static] ✅ Фронтенд найден! Подключаем...');
-    
+
     await app.register(fastifyStatic, {
       root: staticRoot,
       prefix: '/',
     });
-    
+
     // Важно для SPA: при обновлении страницы на внутреннем роуте отдавать index.html
     app.setNotFoundHandler((request, reply) => {
       reply.type('text/html').sendFile('index.html');
@@ -240,5 +279,7 @@ try {
 }
 
 app.listen({ port: PORT, host: DEV_MODE ? '127.0.0.1' : '0.0.0.0' }).then((address) => {
-  console.log(`FoodiePet API: ${address} (${DEV_MODE ? 'DEV' : 'prod'}${DATABASE_URL ? ', postgres' : ', memory'})`);
+  console.log(
+    `FoodiePet API: ${address} (${DEV_MODE ? 'DEV' : 'prod'}${DATABASE_URL ? ', postgres' : ', memory'})`,
+  );
 });

@@ -5,7 +5,7 @@
   "scripts": {
     "test": "npm run build:api && node --test tests/*.test.mjs",
     "dev": "tsx src/index.ts",
-    "build:api": "tsc -p tsconfig.json && mkdir -p dist/data && cp src/data/foods.json dist/data/",
+    "build:api": "tsc -p tsconfig.json",
     "build": "npm run build:api && (cd .. && npm run build && rm -rf server/dist/client-dist && cp -r dist server/dist/client-dist)",
     "start": "node dist/index.js",
     "seed": "tsx src/data/export.ts"
@@ -14,7 +14,8 @@
     "@fastify/cors": "^11.4.3",
     "@fastify/static": "^10.1.12",
     "fastify": "^5.12.8",
-    "postgres": "^4.1.1"
+    "postgres": "^4.1.1",
+    "tempo-food-db": "1.0.0"
   },
   "devDependencies": {
     "@types/node": "20.17.6",

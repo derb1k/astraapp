@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { foodById, foodLabel, searchFoods } from '../data/foods';
+import { useEffect, useRef, useState } from 'react';
+import { foodById, foodLabel } from '../data/foods';
 import { portionSource, convertValues, type FoodValues, type NutritionMode } from '../lib/nutrition';
 import { todayISO, type FoodItem, type MealType, type MealEntry } from '../lib/types';
 import { useStore } from '../lib/store';
 import { haptic } from '../lib/telegram';
-import { searchOFFDebounced, cancelOFFSearch } from '../lib/api';
+import { Catalog } from '../components/Catalog';
 import { mealTypes, useLocale } from '../lib/locale';
 import { Icon } from '../components/Icon';
 import { Dish } from '../components/Meals';
@@ -80,128 +80,14 @@ export default function Add({ target, onClose }: Props) {
   );
 }
 
-function Catalog({
-  pick,
-  q,
-  setQ,
-}: {
-  pick: (f: FoodItem | 'manual') => void;
-  q: string;
-  setQ: (value: string) => void;
-}) {
-  const { t, lang, unit, kcal } = useLocale();
-  const { meals } = useStore();
-  const results = useMemo(() => searchFoods(q), [q]);
-  // расширенная база: магазинные товары из Open Food Facts (через сервер-прокси)
-  const [offItems, setOffItems] = useState<FoodItem[]>([]);
-  const [offLoading, setOffLoading] = useState(false);
-  const [offFailed, setOffFailed] = useState(false);
-
-  // единый смешанный список: локальный каталог + магазинные товары (без дублей)
-  const mergedResults = useMemo(() => {
-    const seen = new Set(results.map((f) => f.name.toLowerCase().trim()));
-    const extra = offItems.filter((f) => !seen.has(f.name.toLowerCase().trim()));
-    return [...results, ...extra];
-  }, [results, offItems]);
-
-  useEffect(() => {
-    let current = true;
-    const search = q.trim().length >= 2;
-    setOffItems([]);
-    setOffFailed(false);
-    setOffLoading(search);
-    if (search)
-      searchOFFDebounced(q, (items, failed) => {
-        if (!current) return;
-        setOffItems(items);
-        setOffFailed(failed);
-        setOffLoading(false);
-      });
-    return () => {
-      current = false;
-      cancelOFFSearch();
-    };
-  }, [q]);
-
-  const recent = useMemo(() => {
-    const ids = new Set(
-      [...meals]
-        .reverse()
-        .map((m) => m.foodId)
-        .filter((id) => foodById.has(id)),
-    );
-    return [...ids].slice(0, 5).map((id) => foodById.get(id)!);
-  }, [meals]);
-  const row = (f: FoodItem) => (
-    <button
-      key={f.id}
-      className="item"
-      onClick={() => {
-        haptic('light');
-        pick(f);
-      }}
-    >
-      <Dish id={f.id} emoji={f.emoji} />
-      <span className="meal-info">
-        <b className="meal-name">{foodLabel(f.id, f.name, lang)}</b>
-        <small>
-          {f.kcal} {kcal} / 100 {unit}
-        </small>
-      </span>
-      <Icon name="plus" size={20} />
-    </button>
-  );
-  return (
-    <>
-      <label className="searchbox">
-        <Icon name="search" />
-        <input
-          className="search"
-          type="search"
-          placeholder={t('Найти блюдо', 'Find food')}
-          aria-label={t('Поиск', 'Search')}
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-      </label>
-      <button className="link" onClick={() => pick('manual')}>
-        <Icon name="edit" size={18} />
-        {t('Ввести блюдо вручную', 'Enter food manually')}
-      </button>
-      {!q && recent.length > 0 && (
-        <>
-          <h3>{t('Недавние', 'Recent')}</h3>
-          {recent.map(row)}
-        </>
-      )}
-      <h3>{t('Каталог', 'Foods')}</h3>
-      <small role="status">
-        {offLoading
-          ? t('Ищем в Open Food Facts…', 'Searching Open Food Facts…')
-          : offFailed
-            ? t('Внешний поиск временно недоступен.', 'External search is temporarily unavailable.')
-            : offItems.length > 0
-              ? t('Включая Open Food Facts', 'Includes Open Food Facts')
-              : null}
-      </small>
-      {mergedResults.filter((f) => q || !recent.includes(f)).map(row)}
-      {!mergedResults.length && !offLoading && (
-        <p>
-          {t(
-            'Ничего не найдено. Попробуй другое название или ручной ввод.',
-            'No results. Try a different name or add it manually.',
-          )}
-        </p>
-      )}
-    </>
-  );
-}
-
 function Portion({ target, onClose, food, back }: Props & { food: FoodItem | null; back: () => void }) {
-  const { lang, t, unit, kcal, mealLabel, macroLabels, number } = useLocale();
+  const { lang, t, unit: gram, kcal, mealLabel, macroLabels, number } = useLocale();
   const { addMeal, removeMeal, updateMeal, meals } = useStore();
   const { entry, date } = target;
   const original = entry ?? food;
+  const ml = original?.unit === 'ml';
+  const unit = ml ? t('мл', 'ml') : gram;
+  const source = entry?.source ?? food?.category;
   const id = entry?.foodId ?? food?.id ?? 'custom';
   const [name, setName] = useState(original?.name ?? '');
   const [manual, setManual] = useState(!original || id === 'custom');
@@ -210,6 +96,7 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
   const [mode, setMode] = useState<NutritionMode>('100');
   const [units, setUnits] = useState<NutritionMode>('100');
   const [error, setError] = useState('');
+  const [favorite, setFavorite] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const [base, setBase] = useState<FoodValues>(() =>
@@ -234,8 +121,18 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
     if (Object.values(totals).some((n) => !Number.isFinite(n) || n < 0 || n > 100000))
       return setError(t('Проверь значения КБЖУ.', 'Check the nutrition values.'));
     const now = new Date();
+    const scale = units === '100' ? 1 : 100 / weight;
+    const per100 = {
+      kcal: base.kcal * scale,
+      protein: base.protein * scale,
+      fat: base.fat * scale,
+      carbs: base.carbs * scale,
+    };
     const values = {
+      per100,
       foodId: manual ? 'custom' : id,
+      source: manual ? undefined : source,
+      unit: original?.unit,
       name: name.trim(),
       emoji: original?.emoji ?? '🍽️',
       grams: weight,
@@ -249,7 +146,22 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
       if (!updateMeal({ ...values, id: entry.id })) return setError(failed);
       onClose(t('Изменения сохранены', 'Changes saved'));
     } else {
-      const xp = addMeal(values);
+      const custom =
+        manual && favorite
+          ? {
+              collection: 'favorites' as const,
+              value: {
+                id: 'custom-' + crypto.randomUUID(),
+                category: 'custom',
+                name: values.name,
+                unit: values.unit,
+                emoji: values.emoji,
+                defaultPortion: weight,
+                ...per100,
+              },
+            }
+          : undefined;
+      const xp = addMeal(values, custom);
       if (xp === null) return setError(failed);
       onClose(t('Записано', 'Logged') + ' · ' + totals.kcal + ' ' + kcal + (xp ? ' · +' + xp + ' XP' : ''));
     }
@@ -294,6 +206,7 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
         <label className="field">
           {t('Название блюда', 'Food name')}
           <input
+            maxLength={300}
             placeholder={t('Например, овсянка с молоком', 'For example, oatmeal with milk')}
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -303,6 +216,19 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
         <div className="detail">
           <Dish id={id} emoji={original?.emoji ?? '🍽️'} />
           <h2>{foodLabel(id, name, lang)}</h2>
+          {source && (
+            <small>
+              {source === 'recipe'
+                ? t('Свой рецепт', 'Recipe')
+                : source === 'custom'
+                  ? t('Свой продукт', 'Custom food')
+                  : source}
+              {id.startsWith('off-') ? ' · ' + id.slice(4) : ''}
+            </small>
+          )}
+          {id.startsWith('off-') && (
+            <small>{t('Сверь КБЖУ и единицы с этикеткой.', 'Check nutrition and units against the label.')}</small>
+          )}
         </div>
       )}
       <div className="choices">
@@ -330,7 +256,7 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
         <label>
           <input
             id="grams"
-            aria-label={t('Порция, г', 'Portion, g')}
+            aria-label={t('Порция, ', 'Portion, ') + unit}
             type="number"
             inputMode="numeric"
             min={1}
@@ -376,7 +302,7 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
         <label className="field">
           {t('Значения', 'Values')}
           <select value={mode} onChange={(e) => setMode(e.target.value as NutritionMode)}>
-            <option value="100">{t('На 100 г продукта', 'Per 100 g')}</option>
+            <option value="100">{t('На 100 ', 'Per 100 ') + unit}</option>
             <option value="portion">{t('На всю порцию', 'Per portion')}</option>
           </select>
         </label>
@@ -407,12 +333,18 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
             {key === 'kcal' ? kcal : labels[key]}
             <b>
               {validWeight ? number(totals[key]) : '—'}
-              {key !== 'kcal' && ' ' + unit}
+              {key !== 'kcal' && ' ' + gram}
             </b>
           </small>
         ))}
       </div>
       {error && <p role="alert">{error}</p>}
+      {manual && !entry && (
+        <label className="save-favorite">
+          <input type="checkbox" checked={favorite} onChange={(e) => setFavorite(e.target.checked)} />
+          {t('Сохранить в избранное', 'Save to favorites')}
+        </label>
+      )}
       <button type="submit" className="primary">
         <Icon name="check" />
         {entry ? t('Сохранить', 'Save') : t('Записать в дневник', 'Add to diary')}
