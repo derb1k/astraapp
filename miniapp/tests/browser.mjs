@@ -32,6 +32,17 @@ async function open(page) {
   await page.locator('.ring-kcal').waitFor();
 }
 
+async function setupAdult(page) {
+  await page.getByText('Рассчитать цель', {exact:true}).click();
+  const dialog = page.locator('dialog');
+  await dialog.getByLabel('Пол').selectOption('m');
+  await dialog.getByLabel('Возраст').fill('30');
+  await dialog.getByLabel('Вес, кг').fill('75');
+  await dialog.getByLabel('Рост, см').fill('180');
+  await dialog.getByLabel('Активность').selectOption('1.2');
+  await Promise.all([dialog.locator('.primary').click(), response(page, 'sync')]);
+}
+
 async function add(page, type, manual = false) {
   await page.getByText('Добавить еду').click();
   if (manual) {
@@ -44,7 +55,9 @@ async function add(page, type, manual = false) {
   await page.locator('input[inputmode=numeric]').fill('200');
   if (!manual) await page.locator('dialog summary').click();
   await page.locator('select').selectOption('portion');
-  if (manual) await page.locator('.grid4 input').first().fill('310');
+  if (manual) {
+    for (const [i, n] of [310, 10, 10, 45].entries()) await page.locator('.grid4 input').nth(i).fill(String(n));
+  }
   for (const mode of ['100', 'portion']) {
     await page.locator('select').selectOption(mode);
     assert.equal(await page.locator('.preview-macros b').first().textContent(), manual ? '310' : '184');
@@ -165,6 +178,7 @@ test('editing a past day keeps selection, time and ID and deletion is explicit',
 test('profile, locale and theme persist, catalog switches language, entries stay intact',async t=>{
   const page=await device(t,106);
   await open(page);
+  await setupAdult(page);
   await Promise.all([add(page,'Завтрак'),response(page,'sync')]);
   await page.getByRole('button',{name:'Профиль'}).click();
   await page.getByText('Задать вручную').click();
@@ -422,6 +436,7 @@ test('personal barcode, household portions, batch, copy and undo survive synchro
   assert.equal(await p.locator('.meal-row').count(), 0);
   await dlg.locator('.search').fill('гречка');
   await dlg.locator('.meal-name').first().click();
+  assert.equal(await dlg.getByText('Завтрак', { exact: true }).getAttribute('aria-pressed'), 'true');
   await dlg.getByText('Обед', { exact: true }).click();
   const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
   const { state } = await saved.json();
@@ -468,7 +483,8 @@ test('one drink with label values follows meal edits and deletion, water has its
   for (const [i, n] of [42, 0.5, 0, 10].entries()) await dlg.locator('.grid4 input').nth(i).fill(String(n));
   const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
   const { state } = await saved.json();
-  assert.equal(state.profile.waterGoal, 1800);
+  assert.equal(state.profile, null);
+  assert.equal(state.waterGoal, 1800);
   assert.equal(state.meals.length, 1);
   assert.equal(state.meals[0].kcal, 210);
   assert.equal(await hydration.locator('.average').textContent(), '750 мл');
@@ -492,6 +508,7 @@ test('one drink with label values follows meal edits and deletion, water has its
 test('weight goal, body measurements and history persist on a second device', async (t) => {
   const p = await device(t, 114);
   await open(p);
+  await setupAdult(p);
   await p.getByText('Статистика', { exact: true }).click();
   await p.locator('.weight .goal-label').click();
   await p.locator('.weight input[name=target]').fill('71');
@@ -514,4 +531,231 @@ test('weight goal, body measurements and history persist on a second device', as
   await b.getByRole('button', { name: 'Жидкость' }).click();
   assert.equal(await b.locator('.chart button').count(), 7);
   assert.equal(await b.locator('.report-row').count(), 7);
+});
+
+test('skipping the form keeps meals, water, weight and the pet independent of a profile', async (t) => {
+  const page = await device(t, 121);
+  await page.addInitScript(() => localStorage.removeItem('fp:v1:skip-profile:dev-121'));
+  await open(page);
+  await page.getByText('Настроить позже').click();
+  assert.doesNotMatch(await page.locator('.ring').textContent(), /2375|из/);
+  const [, saved] = await Promise.all([page.locator('.water-add').click(), response(page, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.profile, null);
+  assert.deepEqual(state.records.goals, []);
+  await Promise.all([page.locator('.pat').click(), response(page, 'sync')]);
+  await page.getByText('Статистика', { exact: true }).click();
+  assert.doesNotMatch(await page.locator('.weight .average').textContent(), /75/);
+  await page.locator('.weight .link').click();
+  await page.getByLabel('Вес, кг').fill('69');
+  const [, measurement] = await Promise.all([
+    page.locator('dialog .primary').click(),
+    response(page, 'sync'),
+  ]);
+  const next = (await measurement.json()).state;
+  assert.equal(next.profile, null);
+  assert.equal(next.pet.xp, 1);
+  assert.equal(next.records.weights[0].kg, 69);
+  assert.deepEqual(next.records.goals, []);
+  const second = await device(t, 121);
+  await second.addInitScript(() => localStorage.removeItem('fp:v1:skip-profile:dev-121'));
+  await open(second);
+  await second.getByText('Настроить позже').click();
+  assert.equal(await second.locator('.hydration .average').textContent(), '250 мл');
+  await second.getByRole('button', { name: 'Профиль' }).click();
+  await second.getByText('Настроить профиль').click();
+  assert.equal(await second.getByLabel('Возраст').inputValue(), '');
+});
+
+test('underage users have a neutral diary, including after correcting age and reopening', async (t) => {
+  const p = await device(t, 122);
+  await open(p);
+  await p.getByText('Рассчитать цель').click();
+  const dlg = p.locator('dialog');
+  await dlg.getByLabel('Пол').selectOption('f');
+  await dlg.getByLabel('Вес, кг').fill('30');
+  await dlg.getByLabel('Рост, см').fill('130');
+  await dlg.getByLabel('Активность').selectOption('1.2');
+  for (const age of ['10', '17']) {
+    await dlg.getByLabel('Возраст').fill(age);
+    assert.equal(await dlg.getByLabel('Цель').count(), 0);
+    assert.doesNotMatch(await dlg.locator('.norm').textContent(), /ккал/);
+  }
+  await dlg.getByLabel('Возраст').fill('18');
+  await dlg.getByLabel('Вес, кг').fill('65');
+  await dlg.getByLabel('Рост, см').fill('170');
+  await dlg.getByLabel('Цель').selectOption('lose');
+  await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
+  await p.getByRole('button', { name: 'Профиль' }).click();
+  await p.getByText('Задать вручную').click();
+  await p.locator('.norm input').fill('2000');
+  await Promise.all([p.getByText('Сохранить', { exact: true }).click(), response(p, 'sync')]);
+  await p.getByLabel('Возраст').fill('17');
+  const [, saved] = await Promise.all([p.getByLabel('Возраст').blur(), response(p, 'sync')]);
+  const state = (await saved.json()).state;
+  assert.equal(state.profile.customGoal, null);
+  assert.equal(state.profile.goal, 'maintain');
+  assert.equal(state.records.goals[0].kcal, 2000);
+  assert.equal(await p.getByText('Задать вручную').count(), 0);
+  await open(p);
+  assert.doesNotMatch(await p.locator('.ring').textContent(), /из|2000/);
+  await p.getByText('Статистика', { exact: true }).click();
+  assert.equal(await p.locator('.goal-line,.weight .goal-label').count(), 0);
+  assert.equal(await p.getByText('История целей').count(), 0);
+});
+
+test('blank manual nutrition is not a zero, even via add another food', async (t) => {
+  const p = await device(t, 123);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  await p.getByText('Ввести блюдо вручную').click();
+  await p.getByLabel('Название блюда').fill('Тест');
+  await p.locator('dialog .primary').click();
+  assert.equal(await p.locator('.grid4 [aria-invalid=true]').count(), 4);
+  const fields = p.locator('.grid4 input');
+  for (let i = 0; i < 4; i++) await fields.nth(i).fill('0');
+  await fields.nth(1).fill('');
+  await p.locator('.more-food').click();
+  assert.equal(await p.locator('.grid4 [aria-invalid=true]').count(), 1);
+  await fields.nth(1).fill('0');
+  const [, saved] = await Promise.all([p.locator('dialog .primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.meals.length, 1);
+  assert.deepEqual(state.meals[0].per100, { kcal: 0, protein: 0, fat: 0, carbs: 0 });
+  assert.equal(state.pet.xp, 10);
+});
+
+test('one writer per shared journal survives an offline tab handoff', async (t) => {
+  const ctx = await browser.newContext({ locale: 'ru-RU' });
+  t.after(() => ctx.close());
+  ctx.setDefaultTimeout(6000);
+  await ctx.addInitScript(() => {
+    localStorage.setItem('fp:v1:dev_id', '124');
+    localStorage.setItem('fp:v1:skip-profile:dev-124', '1');
+  });
+  const a = await ctx.newPage(),
+    b = await ctx.newPage();
+  await open(a);
+  await Promise.all([a.locator('.water-add').click(), response(a, 'sync')]);
+  await ctx.route('**/api/state', (r) => r.abort());
+  await a.locator('.water-add').click();
+  await a.locator('.sync').waitFor();
+  await b.goto(url);
+  await b.getByText(/уже открыт/).waitFor();
+  assert.equal(await b.locator('.water-add').count(), 0);
+  await a.close();
+  await b.getByRole('button', { name: 'Повторить' }).click();
+  await b.locator('.sync').waitFor();
+  assert.equal(await b.locator('.hydration .average').textContent(), '500 мл');
+  await b.locator('.water-add').click();
+  await b.reload();
+  await b.locator('.sync').waitFor();
+  assert.equal(await b.locator('.hydration .average').textContent(), '750 мл');
+  await ctx.unroute('**/api/state');
+  const [, saved] = await Promise.all([b.getByText('Повторить').click(), response(b, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(new Set(state.records.drinks.map((d) => d.id)).size, 3);
+  assert.equal(state.records.drinks.length, 3);
+});
+
+test('slow or missing Telegram cannot create an anonymous journal', async (t) => {
+  const p = await browser.newPage({ locale: 'ru-RU' });
+  t.after(() => p.close());
+  p.setDefaultTimeout(6000);
+  let release;
+  const wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  let loggedIn = false;
+  let reject = true;
+  await p.route('**/*', async (r) => {
+    const u = new URL(r.request().url());
+    if (u.hostname === 'foodiepet.test') {
+      if (u.pathname === '/api/auth' && reject) return r.fulfill({ status: 401, json: {} });
+      if (u.pathname === '/api/auth') return r.fulfill({ json: { token: 'fixture', user: { tgId: 125 } } });
+      if (u.pathname === '/api/state') return r.fulfill({ json: { state: null } });
+      return r.fulfill({ response: await r.fetch({ url: url + u.pathname }) });
+    }
+    if (u.hostname === 'telegram.org') {
+      if (!loggedIn) {
+        await wait;
+        return r.abort();
+      }
+      return r.fulfill({
+        contentType: 'text/javascript',
+        body: 'window.Telegram={WebApp:{ready(){},expand(){},initData:"test",initDataUnsafe:{user:{id:125}}}}',
+      });
+    }
+    return r.abort();
+  });
+  await p.goto('https://foodiepet.test/', { waitUntil: 'domcontentloaded' });
+  await p.getByText('Открываем дневник…').waitFor();
+  release();
+  await p.getByText(/Не удалось определить/).waitFor();
+  assert.equal(await p.locator('.water-add').count(), 0);
+  loggedIn = true;
+  await p.getByText('Повторить').click();
+  await p.getByText(/Вход не подтверждён/).waitFor();
+  assert.equal(await p.locator('.water-add').count(), 0);
+  assert.equal(await p.evaluate(() => localStorage.getItem('fp:v1:journal:125')), null);
+  reject = false;
+  await p.getByText('Повторить').click();
+  await p.getByText('Настроить позже').waitFor();
+  assert.equal(await p.evaluate(() => localStorage.getItem('fp:v1:journal:anon')), null);
+  assert.ok(await p.evaluate(() => localStorage.getItem('fp:v1:journal:125')));
+});
+
+test('water search logs a drink without making a meal when external lookup is limited', async (t) => {
+  const p = await device(t, 126);
+  await p.route('**/api/foods/off**', (r) => r.fulfill({ status: 429, json: { error: 'limit' } }));
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  await p.locator('.search').fill('вода');
+  await p.getByText(/Поиск по упаковкам занят/).waitFor();
+  assert.equal(await p.locator('.meal-name', { hasText: 'Тунец' }).count(), 0);
+  const [, saved] = await Promise.all([p.getByText('Записать 250 мл воды').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.meals.length, 0);
+  assert.equal(state.records.drinks[0].ml, 250);
+  assert.equal(state.pet.xp, 0);
+});
+
+test('saved barcode works after a reload without a second external lookup', async (t) => {
+  const page = await device(t, 127);
+  const code = '4006381333931';
+  let calls = 0;
+  await page.route('**/api/foods/off?code=' + code, (r) => {
+    calls++;
+    return r.fulfill({
+      json: {
+        items: [
+          {
+            id: 'off-' + code,
+            name: 'Test pack',
+            category: 'Open Food Facts',
+            emoji: '🥛',
+            defaultPortion: 100,
+            unit: 'ml',
+            kcal: 46,
+            protein: 3,
+            fat: 2,
+            carbs: 4,
+          },
+        ],
+      },
+    });
+  });
+  await open(page);
+  await page.locator('.nutrition .primary').click();
+  await page.locator('.search').fill(code);
+  await page.getByText('Test pack').waitFor();
+  await Promise.all([page.locator('.result .favorite').click(), response(page, 'sync')]);
+  await open(page);
+  await page.locator('.nutrition .primary').click();
+  await page.locator('.search').fill(code);
+  await page.getByText(/Из избранного/).waitFor();
+  await page.getByText('Test pack').click();
+  await page.locator('#grams').fill('250');
+  assert.equal(await page.locator('.preview-macros b').first().textContent(), '115');
+  assert.equal(calls, 1);
 });

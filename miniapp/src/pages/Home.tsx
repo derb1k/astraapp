@@ -13,13 +13,14 @@ import { haptic } from '../lib/telegram';
 import type { AddTarget } from './Add';
 
 interface Props {
+  setup: () => void;
   today: string;
   open: (target: AddTarget) => void;
   onDiary: () => void;
   onPets: () => void;
   notify: (message: string) => void;
 }
-export default function Home({ today, open, onDiary, onPets, notify }: Props) {
+export default function Home({ setup, today, open, onDiary, onPets, notify }: Props) {
   const { meals, profile, pet, kcalByDate, streak, petThePet } = useStore();
   const { t, mealLabel, dayCount, unit, macroLabels, dateLabel } = useLocale();
   const [filter, setFilter] = useState<MealType | 'all'>('all');
@@ -29,7 +30,7 @@ export default function Home({ today, open, onDiary, onPets, notify }: Props) {
   const consumed = Math.round(kcalByDate(today));
   const lvl = levelFromXp(pet.xp);
   const entries = meals.filter((m) => m.date === today);
-  const mood = computeMood(consumed, norm, entries.length);
+  const mood = norm ? computeMood(consumed, norm, entries.length) : 70;
   const dates = new Set(meals.map((m) => m.date));
   useEffect(() => {
     const key = storageKey('shown-achievements');
@@ -86,7 +87,14 @@ export default function Home({ today, open, onDiary, onPets, notify }: Props) {
         </div>
       </section>
       <section className="card nutrition">
-        <h2>{t('Рацион за день', 'Daily nutrition')}</h2>
+        <div className="line">
+          <h2>{t('Рацион за день', 'Daily nutrition')}</h2>
+          {!profile.setupComplete && (
+            <button className="link" onClick={setup}>
+              {t('Рассчитать цель', 'Set goal')}
+            </button>
+          )}
+        </div>
         <div className="metrics">
           <CalorieRing value={consumed} max={norm} />
           <div className="macros">
@@ -100,9 +108,11 @@ export default function Home({ today, open, onDiary, onPets, notify }: Props) {
                       {val} {unit}
                     </span>
                   </div>
-                  <div className="track" role="img" aria-label={val + ' / ' + goals[key] + ' ' + unit}>
-                    <i style={{ width: Math.min(100, (val / Math.max(1, goals[key])) * 100) + '%' }} />
-                  </div>
+                  {goals && (
+                    <div className="track" role="img" aria-label={val + ' / ' + goals[key] + ' ' + unit}>
+                      <i style={{ width: Math.min(100, (val / Math.max(1, goals[key])) * 100) + '%' }} />
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -156,10 +166,14 @@ export default function Home({ today, open, onDiary, onPets, notify }: Props) {
               return (
                 <span
                   key={i}
-                  aria-label={dateLabel(date) + (done ? t(' с записью', ' logged') : t(' без записи', ' empty'))}
+                  aria-label={
+                    dateLabel(date) + (done ? t(' с записью', ' logged') : t(' без записи', ' empty'))
+                  }
                 >
                   {dateLabel(date, { weekday: 'short' })}
-                  <i className={done ? 'done' : ''}>{done ? <Icon name="check" size={17} /> : date.getDate()}</i>
+                  <i className={done ? 'done' : ''}>
+                    {done ? <Icon name="check" size={17} /> : date.getDate()}
+                  </i>
                 </span>
               );
             })}

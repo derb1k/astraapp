@@ -9,7 +9,6 @@ declare global {
 export function initTelegram(): void {
   const tg = window.Telegram?.WebApp;
   if (tg) {
-    tg.ready();
     tg.expand();
     // применяем тему Telegram как CSS-переменные
     const tp = tg.themeParams || {};

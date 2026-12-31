@@ -79,15 +79,19 @@ function validateState(body: unknown): SyncPayload {
   }
 
   if (b.records !== undefined && !validRecords(b.records)) throw bad('invalid records');
+  if (b.waterGoal != null && (!Number.isInteger(b.waterGoal) || b.waterGoal < 1 || b.waterGoal > 10000))
+    throw bad('water goal');
   const p = b.profile as UserProfile;
+  const pet = b.pet as PetState;
+  if (p != null || pet != null) validatePet(pet);
   if (b.profile === null || b.profile === undefined) {
-    // профиль ещё не заполнен — разрешаем синхронизацию только приёмов пищи
-    if (b.pet !== null && b.pet !== undefined) throw bad('pet без profile не допускается');
+    // Meals, hydration, weight logs and a pet do not require a completed profile.
     return {
       records: b.records,
       meals: b.meals,
       profile: null,
-      pet: null,
+      pet: pet ?? null,
+      waterGoal: b.waterGoal,
       savedAt: String(b.savedAt ?? new Date().toISOString()),
     };
   }
@@ -100,18 +104,37 @@ function validateState(body: unknown): SyncPayload {
     throw bad('water goal');
   for (const kg of [p.targetWeight, p.startingWeight])
     if (kg != null && (!Number.isFinite(kg) || kg < 25 || kg > 350)) throw bad('weight goal');
+  if (p.confirmedByUser !== undefined && typeof p.confirmedByUser !== 'boolean')
+    throw bad('invalid confirmation');
   if (p.setupComplete !== undefined && typeof p.setupComplete !== 'boolean') throw bad('invalid profile');
   if (![p.age, p.weight, p.height, p.activity].every(Number.isFinite)) throw bad('profile numbers');
   if (!['m', 'f'].includes(p.gender)) throw bad('profile.gender');
-  if (!(p.age >= 10 && p.age <= 100)) throw bad('profile.age 10..100');
+  if (!Number.isInteger(p.age) || !(p.age >= 10 && p.age <= 100)) throw bad('profile.age 10..100');
   if (!(p.weight >= 25 && p.weight <= 350)) throw bad('profile.weight');
   if (!(p.height >= 100 && p.height <= 250)) throw bad('profile.height');
   if (!(p.activity >= 1 && p.activity <= 2.5)) throw bad('profile.activity');
   if (!['lose', 'maintain', 'gain'].includes(p.goal)) throw bad('profile.goal');
-  if (p.customGoal !== null && !(typeof p.customGoal === 'number' && p.customGoal >= 500 && p.customGoal <= 6000))
+  if (
+    p.customGoal !== null &&
+    !(typeof p.customGoal === 'number' && p.customGoal >= 500 && p.customGoal <= 6000)
+  )
     throw bad('profile.customGoal');
 
-  const pet = b.pet as PetState;
+  if (
+    p.age < 18 &&
+    (p.goal !== 'maintain' || p.customGoal != null || p.targetWeight != null || p.startingWeight != null)
+  )
+    throw bad('goals require an adult profile');
+  return {
+    records: b.records,
+    meals: b.meals,
+    profile: p,
+    pet,
+    savedAt: String(b.savedAt ?? new Date().toISOString()),
+  };
+}
+
+function validatePet(pet: PetState) {
   if (!pet || !SPECIES.includes(pet.species)) throw bad('pet.species');
   if (typeof pet.name !== 'string' || pet.name.length > 40) throw bad('pet.name');
   if (!(typeof pet.xp === 'number' && pet.xp >= 0 && pet.xp <= 1_000_000)) throw bad('pet.xp');
@@ -122,13 +145,6 @@ function validateState(body: unknown): SyncPayload {
     (!Array.isArray(pet.achievements) || !pet.achievements.every((id) => typeof id === 'string'))
   )
     throw bad('pet.achievements');
-  return {
-    records: b.records,
-    meals: b.meals,
-    profile: p,
-    pet,
-    savedAt: String(b.savedAt ?? new Date().toISOString()),
-  };
 }
 
 /* ---------- сервер ---------- */
@@ -138,7 +154,11 @@ await app.register(cors, { origin: true });
 
 const storage = await createStorage();
 
-app.get('/api/health', async () => ({ ok: true, storage: DATABASE_URL ? 'postgres' : 'memory', ts: Date.now() }));
+app.get('/api/health', async () => ({
+  ok: true,
+  storage: DATABASE_URL ? 'postgres' : 'memory',
+  ts: Date.now(),
+}));
 
 app.post<{ Body: { initData?: string } }>('/api/auth', async (req, reply) => {
   const raw = req.body?.initData ?? '';
@@ -199,7 +219,8 @@ function validateProgress(state: SyncPayload, current: SyncPayload | null) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isInteger(count) || count < 0 || count > DAILY_PETS)
       throw bad('pet.petting');
     const date = Date.parse(day);
-    if (!Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== day) throw bad('pet.petting date');
+    if (!Number.isFinite(date) || new Date(date).toISOString().slice(0, 10) !== day)
+      throw bad('pet.petting date');
     // Allow local calendar days in all time zones and delayed offline delivery.
     if (date > now + 14 * 3600000 || date < now - 8 * 86400000) continue;
     pet = applyPetting(pet, day, count);
@@ -239,6 +260,22 @@ app.post<{ Body: unknown }>('/api/sync', async (req, reply) => {
         if (state.profile[field] === undefined && current.profile[field] !== undefined)
           state.profile[field] = current.profile[field];
       }
+    }
+    if (current?.profile && !state.profile) throw bad('missing existing profile');
+    if (!state.profile) {
+      if (state.waterGoal === undefined) state.waterGoal = current?.waterGoal;
+    } else if (state.profile.waterGoal === undefined && current?.waterGoal !== undefined) {
+      state.profile.waterGoal = current.waterGoal;
+    }
+    if (!state.profile || state.profile.age < 18) {
+      // Keep history through an age correction but never accept a new target.
+      const prior = current?.records?.goals ?? [];
+      const known = new Map(prior.map((goal) => [goal.id, goal.kcal]));
+      const next = state.records?.goals ?? [];
+      if (known.size !== next.length || next.some((goal) => known.get(goal.id) !== goal.kcal))
+        throw bad('goals require an adult profile');
+      if (state.profile && (state.profile.targetWeight != null || state.profile.startingWeight != null))
+        throw bad('goals require an adult profile');
     }
     validateProgress(state, current);
     state.revision = (expected ?? 0) + 1;

@@ -46,7 +46,7 @@ function readState(value: SyncPayload): SyncPayload {
   return value;
 }
 
-export async function pull(): Promise<SyncPayload | null> {
+export async function authenticate() {
   if (!token) {
     const uid = currentUid();
     const initData =
@@ -62,6 +62,10 @@ export async function pull(): Promise<SyncPayload | null> {
     if (!auth.token) throw new Error('Missing session');
     token = auth.token;
   }
+}
+
+export async function pull(): Promise<SyncPayload | null> {
+  await authenticate();
   const { state } = await checked(await req('/api/state', { cache: 'no-store' }));
   return state === null ? null : readState(state);
 }
@@ -83,7 +87,7 @@ import type { FoodItem } from './types';
 
 interface FoodsResult {
   items: FoodItem[];
-  reason?: 'incomplete' | 'missing';
+  reason?: 'incomplete' | 'missing' | 'limited';
 }
 export async function lookupFoods(
   method: 'code' | 'search' | 'off',
@@ -92,5 +96,6 @@ export async function lookupFoods(
 ): Promise<FoodsResult> {
   const params = new URLSearchParams({ [method === 'code' ? 'code' : 'q']: query });
   const response = await req('/api/foods/' + (method === 'search' ? 'search' : 'off') + '?' + params, { signal });
+  if (response.status === 429) return { items: [], reason: 'limited' };
   return checked(response);
 }

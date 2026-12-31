@@ -10,12 +10,13 @@ import type { ThemeSettings } from '../lib/theme';
 import { useLocale, type Language } from '../lib/locale';
 
 interface Props {
+  setup: () => void;
   theme: ThemeSettings;
   setTheme: (patch: Partial<ThemeSettings>) => void;
   onLanguage: (language: Language) => void;
 }
-export default function Profile({ theme, setTheme, onLanguage }: Props) {
-  const { profile, setProfile, pet, setPet } = useStore();
+export default function Profile({ setup, theme, setTheme, onLanguage }: Props) {
+  const { profile, setProfile, pet, setPet, hasProfile } = useStore();
   const { t, lang, kcal } = useLocale();
   const norm = dailyNorm(profile);
   const [custom, setCustom] = useState(false);
@@ -30,10 +31,10 @@ export default function Profile({ theme, setTheme, onLanguage }: Props) {
   const upd = (patch: Partial<UserProfile>) => setProfile({ ...profile, ...patch });
   const updPet = (patch: Partial<PetState>) => setPet({ ...pet, ...patch });
 
-  // Числовое поле, которое можно полностью стереть (пустая строка), а не «залипать» на 0.
-  // P1-аудит: невалидные/пустые значения НЕ пишем в профиль и не отправляем на сервер —
-  // корректную величину применяем сразу, при потере фокуса ограничиваем диапазон.
+  // Apply age only on blur so typing 18 does not temporarily reset adult goals.
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const age = Number(drafts.age ?? profile.age);
+  const adult = Number.isInteger(age) && age >= 18 && age <= 100 && profile.age >= 18;
   const RANGE: Record<'age' | 'weight' | 'height', [number, number]> = {
     age: [10, 100],
     weight: [25, 350],
@@ -48,7 +49,8 @@ export default function Profile({ theme, setTheme, onLanguage }: Props) {
         if (raw !== '' && Number.isNaN(Number(raw))) return; // мусор не пропускаем
         setDrafts((d) => ({ ...d, [key]: raw }));
         const [lo, hi] = RANGE[key];
-        if (key !== 'weight' && raw !== '' && Number(raw) >= lo && Number(raw) <= hi) upd({ [key]: Number(raw) });
+        if (key === 'height' && raw !== '' && Number(raw) >= lo && Number(raw) <= hi)
+          upd({ [key]: Number(raw) });
       },
       onBlur: () => {
         const raw = drafts[key];
@@ -59,8 +61,21 @@ export default function Profile({ theme, setTheme, onLanguage }: Props) {
         });
         if (raw !== undefined && raw !== '' && Number.isFinite(Number(raw))) {
           const [lo, hi] = RANGE[key];
-          if (key === 'weight' && (Number(raw) < lo || Number(raw) > hi)) return;
-          upd({ [key]: Math.min(hi, Math.max(lo, Number(raw))) });
+          if (Number(raw) < lo || Number(raw) > hi || (key === 'age' && !Number.isInteger(Number(raw))))
+            return;
+          if (key === 'age' && Number(raw) < 18) {
+            setCustom(false);
+            setGoal('');
+            upd({
+              age: Number(raw),
+              goal: 'maintain',
+              customGoal: null,
+              targetWeight: null,
+              startingWeight: null,
+            });
+            return;
+          }
+          upd({ [key]: Number(raw) });
         }
       },
     };
@@ -70,107 +85,131 @@ export default function Profile({ theme, setTheme, onLanguage }: Props) {
     <div className="layout profile">
       <section className="card">
         <h2>{userName() === 'Гость' ? t('Мои параметры', 'My details') : userName()}</h2>
-        <div className="field-row">
-          <label className="field">
-            {t('Пол', 'Sex')}
-            <select value={profile.gender} onChange={(e) => upd({ gender: e.target.value as 'm' | 'f' })}>
-              <option value="m">{t('Мужской', 'Male')}</option>
-              <option value="f">{t('Женский', 'Female')}</option>
-            </select>
-          </label>
-          <label className="field">
-            {t('Возраст', 'Age')}
-            <input type="number" inputMode="numeric" {...numField('age', profile.age)} />
-          </label>
-          <label className="field">
-            {t('Вес, кг', 'Weight, kg')}
-            <input type="number" inputMode="decimal" step="0.1" {...numField('weight', profile.weight)} />
-          </label>
-          <label className="field">
-            {t('Рост, см', 'Height, cm')}
-            <input type="number" inputMode="numeric" {...numField('height', profile.height)} />
-          </label>
-        </div>
-        <label className="field">
-          {t('Активность', 'Activity')}
-          <select value={profile.activity} onChange={(e) => upd({ activity: Number(e.target.value) })}>
-            {activities.map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </label>
-        <div className="choices">
-          {(
-            [
-              ['lose', t('Похудеть', 'Lose')],
-              ['maintain', t('Поддержать', 'Maintain')],
-              ['gain', t('Набрать', 'Gain')],
-            ] as const
-          ).map(([v, l]) => (
-            <button key={v} className="chip" aria-pressed={profile.goal === v} onClick={() => upd({ goal: v })}>
-              {l}
-            </button>
-          ))}
-        </div>
-        <div className="norm">
-          <small>
-            {profile.customGoal
-              ? t('Своя цель', 'Personal goal')
-              : t('Расчётная цель на день', 'Estimated daily goal')}
-          </small>
-          <div className="average">
-            {norm} {kcal}
-          </div>
-          {custom ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                upd({ customGoal: Number(goal) });
-                setCustom(false);
-              }}
-            >
+        {!hasProfile ? (
+          <button className="secondary" onClick={setup}>
+            {t('Настроить профиль', 'Set up profile')}
+          </button>
+        ) : (
+          <>
+            <div className="field-row">
               <label className="field">
-                {t('Цель, ккал', 'Goal, kcal')}
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={500}
-                  max={6000}
-                  required
-                  value={goal}
-                  onChange={(e) => setGoal(e.target.value)}
-                />
+                {t('Пол', 'Sex')}
+                <select value={profile.gender} onChange={(e) => upd({ gender: e.target.value as 'm' | 'f' })}>
+                  <option value="m">{t('Мужской', 'Male')}</option>
+                  <option value="f">{t('Женский', 'Female')}</option>
+                </select>
               </label>
-              <div className="line">
-                <button className="link" type="submit">
-                  {t('Сохранить', 'Save')}
-                </button>
-                <button type="button" onClick={() => setCustom(false)}>
-                  {t('Отмена', 'Cancel')}
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div className="line">
-              <button
-                className="link"
-                onClick={() => {
-                  setGoal(String(norm));
-                  setCustom(true);
-                }}
-              >
-                {t('Задать вручную', 'Set manually')}
-              </button>
-              {profile.customGoal && (
-                <button className="link" onClick={() => upd({ customGoal: null })}>
-                  {t('Авторасчёт', 'Use estimate')}
-                </button>
-              )}
+              <label className="field">
+                {t('Возраст', 'Age')}
+                <input type="number" inputMode="numeric" {...numField('age', profile.age)} />
+              </label>
+              <label className="field">
+                {t('Вес, кг', 'Weight, kg')}
+                <input type="number" inputMode="decimal" step="0.1" {...numField('weight', profile.weight)} />
+              </label>
+              <label className="field">
+                {t('Рост, см', 'Height, cm')}
+                <input type="number" inputMode="numeric" {...numField('height', profile.height)} />
+              </label>
             </div>
-          )}
-        </div>
+            <label className="field">
+              {t('Активность', 'Activity')}
+              <select value={profile.activity} onChange={(e) => upd({ activity: Number(e.target.value) })}>
+                {activities.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {adult ? (
+              <>
+                <div className="choices">
+                  {(
+                    [
+                      ['lose', t('Похудеть', 'Lose')],
+                      ['maintain', t('Поддержать', 'Maintain')],
+                      ['gain', t('Набрать', 'Gain')],
+                    ] as const
+                  ).map(([v, l]) => (
+                    <button
+                      key={v}
+                      className="chip"
+                      aria-pressed={profile.goal === v}
+                      onClick={() => upd({ goal: v })}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+                <div className="norm">
+                  <small>
+                    {profile.customGoal
+                      ? t('Своя цель', 'Personal goal')
+                      : t('Оценка на день · Миффлин — Сан Жеор', 'Daily estimate · Mifflin–St Jeor')}
+                  </small>
+                  <div className="average">
+                    {norm ?? '—'} {kcal}
+                  </div>
+                  {custom ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        upd({ customGoal: Number(goal) });
+                        setCustom(false);
+                      }}
+                    >
+                      <label className="field">
+                        {t('Цель, ккал', 'Goal, kcal')}
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={500}
+                          max={6000}
+                          required
+                          value={goal}
+                          onChange={(e) => setGoal(e.target.value)}
+                        />
+                      </label>
+                      <div className="line">
+                        <button className="link" type="submit">
+                          {t('Сохранить', 'Save')}
+                        </button>
+                        <button type="button" onClick={() => setCustom(false)}>
+                          {t('Отмена', 'Cancel')}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <div className="line">
+                      <button
+                        className="link"
+                        onClick={() => {
+                          setGoal(String(norm ?? ''));
+                          setCustom(true);
+                        }}
+                      >
+                        {t('Задать вручную', 'Set manually')}
+                      </button>
+                      {profile.customGoal && (
+                        <button className="link" onClick={() => upd({ customGoal: null })}>
+                          {t('Авторасчёт', 'Use estimate')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p className="norm">
+                {t(
+                  'Цели по весу и питанию доступны с 18 лет.',
+                  'Weight and nutrition goals are for adults 18 and over.',
+                )}
+              </p>
+            )}
+          </>
+        )}
       </section>
       <div className="stack">
         <section className="card">
@@ -224,7 +263,8 @@ export default function Profile({ theme, setTheme, onLanguage }: Props) {
                   disabled={!unlocked}
                   onClick={() => updPet({ species: s.id })}
                 >
-                  {unlocked ? s.emoji : '🔒'} {t(PET_SPECIES[s.id].label, ['Kitten', 'Puppy', 'Guinea pig'][i])}
+                  {unlocked ? s.emoji : '🔒'}{' '}
+                  {t(PET_SPECIES[s.id].label, ['Kitten', 'Puppy', 'Guinea pig'][i])}
                 </button>
               );
             })}

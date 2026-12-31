@@ -19,7 +19,7 @@ export function resolveUserId(): string {
   try {
     const tg = window.Telegram?.WebApp;
     const tid = tg?.initDataUnsafe?.user?.id;
-    if (tid) return String(tid);
+    if (Number.isSafeInteger(tid) && tid > 0 && tg?.initData) return String(tid);
     if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
       let devId = localStorage.getItem(`${PREFIX}:dev_id`);
       if (!devId) {

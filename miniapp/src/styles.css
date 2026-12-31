@@ -1888,3 +1888,15 @@ dialog .item span {
   text-align: center;
   color: var(--muted);
 }
+
+.boot {
+  max-width: 430px;
+  margin: 12vh auto;
+  text-align: center;
+}
+.boot .primary {
+  margin-top: 16px;
+}
+.grid4 input[aria-invalid='true'] {
+  outline: 2px solid #c14c38;
+}

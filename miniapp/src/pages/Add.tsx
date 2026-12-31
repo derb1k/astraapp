@@ -26,7 +26,7 @@ function guessMealType(): MealType {
 export default function Add({ target, onClose }: Props) {
   const { t, dateLabel } = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
-  const { addBatch } = useStore();
+  const { addBatch, record } = useStore();
   const [batch, setBatch] = useState<DraftMeal[]>([]);
   const [error, setError] = useState(false);
   const close = () => {
@@ -93,7 +93,9 @@ export default function Add({ target, onClose }: Props) {
         </button>
       </div>
       {target.date !== todayISO() && (
-        <p>{dateLabel(new Date(target.date + 'T12:00:00'), { day: 'numeric', month: 'long', year: 'numeric' })}</p>
+        <p>
+          {dateLabel(new Date(target.date + 'T12:00:00'), { day: 'numeric', month: 'long', year: 'numeric' })}
+        </p>
       )}
       {batch.length > 0 && (
         <div className="basket">
@@ -116,14 +118,35 @@ export default function Add({ target, onClose }: Props) {
           ))}
           {choosing && (
             <button className="primary" onClick={() => finish(batch)}>
-              {t('Записать всё', 'Log all')} · {batch.reduce((a, i) => a + i.entry.kcal, 0)} {t('ккал', 'kcal')}
+              {t('Записать всё', 'Log all')} · {batch.reduce((a, i) => a + i.entry.kcal, 0)}{' '}
+              {t('ккал', 'kcal')}
             </button>
           )}
         </div>
       )}
       {error && <p role="alert">{t('Не удалось записать продукты', 'Could not save foods')}</p>}
       {choosing ? (
-        <Catalog q={q} setQ={setQ} pick={setPicked} />
+        <Catalog
+          q={q}
+          setQ={setQ}
+          pick={setPicked}
+          addWater={
+            batch.length
+              ? undefined
+              : () => {
+                  const value = {
+                    id: crypto.randomUUID(),
+                    date: target.date,
+                    name: 'water',
+                    ml: 250,
+                    water: true,
+                  };
+                  if (record({ collection: 'drinks', value }))
+                    onClose(t('Записано 250 мл воды', 'Logged 250 ml of water'));
+                  else setError(true);
+                }
+          }
+        />
       ) : (
         <Portion
           count={batch.length}
@@ -134,7 +157,7 @@ export default function Add({ target, onClose }: Props) {
             setPicked(null);
             return true;
           }}
-          target={target}
+          target={batch.length ? { ...target, type: batch[batch.length - 1].entry.mealType } : target}
           onClose={onClose}
           food={picked === 'manual' ? null : picked}
           back={() => setPicked(null)}
@@ -180,6 +203,11 @@ function Portion({
   const [base, setBase] = useState<FoodValues>(() =>
     entry ? portionSource(entry, foodById.get(id)) : (food ?? { kcal: 0, protein: 0, fat: 0, carbs: 0 }),
   );
+  // Zero on a label is a value. A blank manual field has no value yet.
+  const [missing, setMissing] = useState<Set<keyof FoodValues>>(
+    () => new Set(original ? [] : ['kcal', 'protein', 'fat', 'carbs']),
+  );
+  const [showMissing, setShowMissing] = useState(false);
   const [draft, setDraft] = useState<{ key: keyof FoodValues; value: string } | null>(null);
   const weight = Number(grams);
   const validWeight = Number.isFinite(weight) && weight > 0 && weight <= 100000;
@@ -192,7 +220,10 @@ function Portion({
     setManual(true);
     setUnits(mode);
   };
-  const failed = t('Запись не сохранена. Проверь доступ к хранилищу.', 'Not saved. Check storage permissions.');
+  const failed = t(
+    'Запись не сохранена. Проверь доступ к хранилищу.',
+    'Not saved. Check storage permissions.',
+  );
   const submit = (more = false) => {
     if (measureOpen)
       return setError(
@@ -203,7 +234,15 @@ function Portion({
       );
     if (!name.trim() || !validWeight)
       return setError(t('Укажи название и вес порции.', 'Enter a name and a valid portion weight.'));
-    if (Object.values(totals).some((n) => !Number.isFinite(n) || n < 0 || n > 100000))
+    if (missing.size) {
+      setShowMissing(true);
+      setError('');
+      return;
+    }
+    if (
+      (Object.keys(labels) as (keyof FoodValues)[]).some((k) => !Number.isFinite(base[k]) || base[k] < 0) ||
+      Object.values(totals).some((n) => !Number.isFinite(n) || n < 0 || n > 100000)
+    )
       return setError(t('Проверь значения КБЖУ.', 'Check the nutrition values.'));
     const now = new Date();
     const scale = units === '100' ? 1 : 100 / weight;
@@ -226,7 +265,8 @@ function Portion({
       mealType,
       date,
       time:
-        entry?.time ?? String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0'),
+        entry?.time ??
+        String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0'),
     };
     if (entry) {
       if (!updateMeal({ ...values, id: entry.id })) return setError(failed);
@@ -311,7 +351,9 @@ function Portion({
             </small>
           )}
           {id.startsWith('off-') && (
-            <small>{t('Сверь КБЖУ и единицы с этикеткой.', 'Check nutrition and units against the label.')}</small>
+            <small>
+              {t('Сверь КБЖУ и единицы с этикеткой.', 'Check nutrition and units against the label.')}
+            </small>
           )}
         </div>
       )}
@@ -414,24 +456,41 @@ function Portion({
                 inputMode="decimal"
                 min={0}
                 step="any"
-                value={draft?.key === key ? draft.value : inputs[key] || ''}
-                placeholder="0"
+                value={draft?.key === key ? draft.value : missing.has(key) ? '' : inputs[key]}
+                placeholder="—"
+                aria-invalid={showMissing && missing.has(key)}
                 onChange={(e) => {
-                  setDraft({ key, value: e.target.value });
-                  editValue(key, Number(e.target.value));
+                  const value = e.target.value;
+                  setDraft({ key, value });
+                  setMissing((previous) => {
+                    const next = new Set(previous);
+                    if (value === '') next.add(key);
+                    else next.delete(key);
+                    return next;
+                  });
+                  editValue(key, Number(value));
                 }}
                 onBlur={() => setDraft(null)}
               />
+              {showMissing && missing.has(key) && <small>{t('Заполни', 'Required')}</small>}
             </label>
           ))}
         </div>
       </details>
+      {showMissing && missing.size > 0 && (
+        <p role="alert">
+          {t(
+            'Заполни все четыре значения КБЖУ. Если на этикетке ноль, введи 0.',
+            'Enter all four nutrition values. If the label shows zero, enter 0.',
+          )}
+        </p>
+      )}
       <div className="breakdown preview-macros">
         {(Object.keys(labels) as (keyof FoodValues)[]).map((key) => (
           <small key={key}>
             {key === 'kcal' ? kcal : labels[key]}
             <b>
-              {validWeight ? number(totals[key]) : '—'}
+              {validWeight && !missing.has(key) ? number(totals[key]) : '—'}
               {key !== 'kcal' && ' ' + gram}
             </b>
           </small>

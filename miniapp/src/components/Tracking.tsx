@@ -45,7 +45,10 @@ export function Drinks({ date }: { date: string }) {
   const plain = items.filter((d) => d.water).reduce((sum, d) => sum + d.ml, 0);
   const mlLabel = t('мл', 'ml');
   const title = t('Напитки', 'Drinks');
-  const failure = t('Не удалось сохранить. Проверь место на устройстве.', 'Could not save. Check device storage.');
+  const failure = t(
+    'Не удалось сохранить. Проверь место на устройстве.',
+    'Could not save. Check device storage.',
+  );
   const add = (water: boolean, amount: number, data?: FormData) => {
     setBadLabel(false);
     let ok: boolean;
@@ -181,7 +184,11 @@ export function Drinks({ date }: { date: string }) {
             {!water && (
               <>
                 <label className="save-favorite">
-                  <input type="checkbox" checked={nutrition} onChange={(e) => setNutrition(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={nutrition}
+                    onChange={(e) => setNutrition(e.target.checked)}
+                  />
                   {t('Учесть КБЖУ в дневнике', 'Include nutrition in diary')}
                 </label>
                 {nutrition && (
@@ -190,20 +197,22 @@ export function Drinks({ date }: { date: string }) {
                       {t('С этикетки на 100 мл, включая нули', 'From the label per 100 ml, including zeros')}
                     </small>
                     <div className="grid4">
-                      {Object.entries({ kcal: t('Калории', 'Calories'), ...macroLabels }).map(([key, title]) => (
-                        <label className="field" key={key}>
-                          {title}
-                          <input
-                            type="number"
-                            step="any"
-                            min={0}
-                            max={key === 'kcal' ? 950 : 103}
-                            inputMode="decimal"
-                            name={key}
-                            required
-                          />
-                        </label>
-                      ))}
+                      {Object.entries({ kcal: t('Калории', 'Calories'), ...macroLabels }).map(
+                        ([key, title]) => (
+                          <label className="field" key={key}>
+                            {title}
+                            <input
+                              type="number"
+                              step="any"
+                              min={0}
+                              max={key === 'kcal' ? 950 : 103}
+                              inputMode="decimal"
+                              name={key}
+                              required
+                            />
+                          </label>
+                        ),
+                      )}
                     </div>
                     <label className="field">
                       {t('Приём пищи', 'Meal')}
@@ -226,7 +235,9 @@ export function Drinks({ date }: { date: string }) {
               )}
             </p>
             {badLabel && !water && nutrition && (
-              <p role="alert">{t('Сверь БЖУ на 100 мл с этикеткой.', 'Check macros per 100 ml on the label.')}</p>
+              <p role="alert">
+                {t('Сверь БЖУ на 100 мл с этикеткой.', 'Check macros per 100 ml on the label.')}
+              </p>
             )}
             {error && <p role="alert">{failure}</p>}
             <button className="primary" disabled={!water && !name.trim()}>
@@ -249,7 +260,10 @@ export function Drinks({ date }: { date: string }) {
                   if (
                     window.confirm(
                       d.linked
-                        ? t('Удалить напиток и его КБЖУ из дневника?', 'Remove drink and nutrition from diary?')
+                        ? t(
+                            'Удалить напиток и его КБЖУ из дневника?',
+                            'Remove drink and nutrition from diary?',
+                          )
                         : t('Удалить напиток?', 'Delete drink?'),
                     )
                   ) {
@@ -328,6 +342,7 @@ export function Weight({ today }: { today: string }) {
   const [date, setDate] = useState(today);
   const [error, setError] = useState(false);
   const list = records.weights;
+  const hasWeight = profile.setupComplete || list.length > 0;
   const points = Array.from(new Map(list.map((m) => [m.date, m])).values());
   const unit = t('кг', 'kg');
   return (
@@ -346,20 +361,23 @@ export function Weight({ today }: { today: string }) {
         </button>
       </div>
       <div className="average">
-        {number(profile.weight)} {unit}
+        {hasWeight ? number(profile.weight) : '—'} {unit}
       </div>
-      <GoalSettings type="weight" current={profile.weight} />
+      {profile.setupComplete && profile.age >= 18 && <GoalSettings type="weight" current={profile.weight} />}
       {points.length ? (
         <WeightGraph points={points} />
       ) : (
         <p>
-          {t('Добавь первый замер, чтобы отслеживать изменения.', 'Log your first reading to start the chart.')}
+          {t(
+            'Добавь первый замер, чтобы отслеживать изменения.',
+            'Log your first reading to start the chart.',
+          )}
         </p>
       )}
       {profile.previousWeight !== undefined && (
         <p>
-          {t('Из прежнего профиля, без даты', 'Previous profile, date unknown')} · {number(profile.previousWeight)}{' '}
-          {unit}
+          {t('Из прежнего профиля, без даты', 'Previous profile, date unknown')} ·{' '}
+          {number(profile.previousWeight)} {unit}
         </p>
       )}
       {list.length > 0 && (
@@ -370,7 +388,11 @@ export function Weight({ today }: { today: string }) {
           {[...list].reverse().map((w) => (
             <div className="item" key={w.id}>
               <span>
-                {dateLabel(new Date(w.date + 'T12:00:00'), { year: 'numeric', month: 'short', day: 'numeric' })}
+                {dateLabel(new Date(w.date + 'T12:00:00'), {
+                  year: 'numeric',
+                  month: 'short',
+                  day: 'numeric',
+                })}
               </span>
               <strong>
                 {number(w.kg)} {unit}
@@ -389,7 +411,9 @@ export function Weight({ today }: { today: string }) {
           ))}
         </details>
       )}
-      {error && !show && <p role="alert">{t('Не удалось изменить запись.', 'Could not update the reading.')}</p>}
+      {error && !show && (
+        <p role="alert">{t('Не удалось изменить запись.', 'Could not update the reading.')}</p>
+      )}
       {show && (
         <Sheet title={t('Новый замер', 'Log weight')} close={() => setShow(false)}>
           <form
@@ -422,7 +446,7 @@ export function Weight({ today }: { today: string }) {
                 step={0.1}
                 required
                 value={kg}
-                placeholder={String(profile.weight)}
+                placeholder={hasWeight ? String(profile.weight) : ''}
                 onChange={(e) => setKg(e.target.value)}
               />
             </label>

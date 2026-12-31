@@ -117,6 +117,7 @@ export function registerOFF(app: FastifyInstance, request: typeof fetch = fetch)
     url.searchParams.set('fields', fields);
     if (!barcode)
       for (const [k, v] of Object.entries({
+        lc: 'ru',
         search_simple: '1',
         action: 'process',
         json: '1',
@@ -129,6 +130,7 @@ export function registerOFF(app: FastifyInstance, request: typeof fetch = fetch)
       signal: AbortSignal.timeout(7000),
     });
     if (barcode && res.status === 404) return { items: [], reason: 'missing' };
+    if (res.status === 429) throw new Error('limited');
     if (!res.ok) throw Error('upstream');
     const body = (await res.json()) as { product?: Product; products?: Product[]; status?: number };
     if (barcode) {
@@ -140,7 +142,7 @@ export function registerOFF(app: FastifyInstance, request: typeof fetch = fetch)
     }
     if (!Array.isArray(body.products)) throw Error('invalid response');
     const items = body.products.map(mapProduct).filter((f): f is FoodItem => !!f);
-    return { items };
+    return body.products.length && !items.length ? { items, reason: 'incomplete' } : { items };
   }
   app.get<{ Querystring: { q?: string; code?: string } }>('/api/foods/off', async (req, reply) => {
     const barcode = req.query.code !== undefined;
@@ -165,7 +167,9 @@ export function registerOFF(app: FastifyInstance, request: typeof fetch = fetch)
       if (cache.size >= 400) cache.delete(cache.keys().next().value!);
       cache.set(key, { time: now, result });
       return result;
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'limited')
+        return reply.code(429).send({ error: 'limit' });
       return reply.code(502).send({ error: 'upstream_unavailable' });
     }
   });

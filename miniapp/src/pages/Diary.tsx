@@ -21,7 +21,10 @@ export default function Diary({ today, open }: { today: string; open: (target: A
   const count = new Date(year, month + 1, 0).getDate();
   const jump = (n: number) => setSelected(todayISO(new Date(year, month + n, 1)));
   const entries = meals.filter((m) => m.date === selected);
-  const goalFor = (key: string) => normOn(key, records) ?? (key >= today ? dailyNorm(profile) : undefined);
+  const goalFor = (key: string) =>
+    dailyNorm(profile) === undefined
+      ? undefined
+      : (normOn(key, records) ?? (key >= today ? dailyNorm(profile) : undefined));
   const norm = goalFor(selected);
   const byDay = useMemo(() => {
     const map = new Map<string, number>();

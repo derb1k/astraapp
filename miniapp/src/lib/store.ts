@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { dailyNorm, todayISO, type MealEntry, type PetState, type UserProfile } from './types';
 import { isSpeciesUnlocked, levelFromXp } from './petlogic';
 import { DAILY_PETS } from '../../server/src/shared/progress';
-import { currentUid, storageKey } from './storage';
+import { currentUid, resolveUserId, storageKey } from './storage';
 import { setStatus } from './api';
 import { materialize, type Change, type Journal } from './sync-types';
 import { sampleDiary } from './sample';
@@ -40,9 +40,11 @@ function streakDays(meals: MealEntry[]) {
   const dates = new Set(meals.map((m) => m.date));
   const day = new Date();
   const iso = () =>
-    [day.getFullYear(), String(day.getMonth() + 1).padStart(2, '0'), String(day.getDate()).padStart(2, '0')].join(
-      '-',
-    );
+    [
+      day.getFullYear(),
+      String(day.getMonth() + 1).padStart(2, '0'),
+      String(day.getDate()).padStart(2, '0'),
+    ].join('-');
   if (!dates.has(iso())) day.setDate(day.getDate() - 1);
   let count = 0;
   while (dates.has(iso())) {
@@ -67,6 +69,10 @@ try {
 }
 
 function commit(next: Journal) {
+  if (currentUid() === 'anon' || currentUid() !== resolveUserId()) {
+    location.reload();
+    throw new Error('Account changed');
+  }
   const updated = materialize(next);
   try {
     if (!temporaryPreview) localStorage.setItem(key, JSON.stringify(next));
@@ -135,6 +141,7 @@ function edit(...changes: Change[]) {
     let snapshot = materialize(next);
     if (
       changes.some((c) => 'profile' in c || ('collection' in c && c.collection === 'weights')) &&
+      dailyNorm(snapshot.profile) !== undefined &&
       (!snapshot.records.goals.length || dailyNorm(view.profile) !== dailyNorm(snapshot.profile))
     ) {
       next.pending.push({ goalDate: todayISO() });
@@ -236,7 +243,8 @@ export function useStore() {
     value: { id: crypto.randomUUID(), kg, date, at: Date.now() },
   });
   const saveWeight = (kg: number, date: string) => edit(measure(kg, date));
-  const setup = (p: UserProfile) => edit({ profile: { ...p, setupComplete: true } }, measure(p.weight));
+  const setup = (p: UserProfile) =>
+    edit({ profile: { ...p, setupComplete: true, confirmedByUser: true } }, measure(p.weight));
   const setProfile = (next: UserProfile) => {
     const patch = Object.fromEntries(
       Object.entries(next).filter(([k, v]) => profile[k as keyof UserProfile] !== v),
@@ -264,11 +272,13 @@ export function useStore() {
     record,
     setup,
     saveWeight,
-    hasProfile: !!journal.base?.profile || !!journal.legacy?.profile || !!profile.setupComplete,
+    hasProfile: !!profile.setupComplete,
+    legacyProfile: !profile.setupComplete ? (journal.base?.profile ?? journal.legacy?.profile) : undefined,
     meals,
     profile,
     pet,
     addBatch,
+    canLoadSample: import.meta.env.MODE === 'standalone' && !journal.base,
     loadSample: () => import.meta.env.MODE === 'standalone' && !journal.base && edit(...sampleDiary()),
     updateMeal,
     removeMeal,

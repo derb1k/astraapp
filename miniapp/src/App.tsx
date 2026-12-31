@@ -39,6 +39,7 @@ export default function App() {
 function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
   const [theme, setTheme] = useTheme();
   const [tab, setTab] = useState<Tab>('home');
+  const [setupRequested, setSetupRequested] = useState(false);
   const [editor, setEditor] = useState<AddTarget | null>(null);
   const [toast, setToast] = useState('');
   const [undo, setUndo] = useState<null | (() => boolean)>(null);
@@ -122,7 +123,9 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
         <div className="tools">
           <button
             className="circle glass"
-            aria-label={theme.mode === 'dark' ? t('Светлая тема', 'Light mode') : t('Тёмная тема', 'Dark mode')}
+            aria-label={
+              theme.mode === 'dark' ? t('Светлая тема', 'Light mode') : t('Тёмная тема', 'Dark mode')
+            }
             onClick={() => setTheme({ mode: theme.mode === 'dark' ? 'light' : 'dark' })}
           >
             <Icon name={theme.mode === 'dark' ? 'sun' : 'moon'} />
@@ -138,7 +141,9 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
         </div>
       </header>
       <SyncBadge />
-      {tab === 'home' && !editor && <Onboarding />}
+      {((tab === 'home' && !editor) || setupRequested) && (
+        <Onboarding requested={setupRequested} dismiss={() => setSetupRequested(false)} />
+      )}
       <main>
         <div className={'heading ' + (tab === 'home' ? 'today' : '')}>
           <h1>{tab === 'home' ? t('Сегодня', 'Today') : titles[tab]}</h1>
@@ -151,6 +156,7 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
         </div>
         {tab === 'home' && (
           <Home
+            setup={() => setSetupRequested(true)}
             today={today}
             open={setEditor}
             onDiary={() => go('diary')}
@@ -162,7 +168,14 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
         {tab === 'stats' && <Stats today={today} onAchievements={() => go('achievements')} />}
         {tab === 'achievements' && <Achievements onBack={() => go('stats')} />}
         {tab === 'pets' && <Pets />}
-        {tab === 'profile' && <Profile theme={theme} setTheme={setTheme} onLanguage={onLanguage} />}
+        {tab === 'profile' && (
+          <Profile
+            setup={() => setSetupRequested(true)}
+            theme={theme}
+            setTheme={setTheme}
+            onLanguage={onLanguage}
+          />
+        )}
       </main>
       {createPortal(
         <div role="status" id="toast" className={undo || toast ? 'show' : ''}>

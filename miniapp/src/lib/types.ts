@@ -15,23 +15,27 @@ export const MEAL_TYPES: Record<MealType, { label: string; emoji: string }> = {
   snack: { label: 'Перекус', emoji: '🍪' },
 };
 
-/** Суточная норма ккал: Миффлин-Сан Жеор × активность, корректировка по цели.
- *  Если задана ручная цель (customGoal) — используется она. */
-export function dailyNorm(p: UserProfile): number {
+export function canSetGoals(p: UserProfile) {
+  return p.setupComplete === true && Number.isInteger(p.age) && p.age >= 18 && p.age <= 100;
+}
+
+/** Mifflin–St Jeor estimate or an explicit adult target. */
+export function dailyNorm(p: UserProfile): number | undefined {
+  if (!canSetGoals(p)) return undefined;
   if (p.customGoal && p.customGoal >= 500 && p.customGoal <= 6000) return p.customGoal;
   const base =
     p.gender === 'm'
       ? 10 * p.weight + 6.25 * p.height - 5 * p.age + 5
       : 10 * p.weight + 6.25 * p.height - 5 * p.age - 161;
   const tdee = base * p.activity;
-  if (p.goal === 'lose') return Math.round(tdee * 0.85);
-  if (p.goal === 'gain') return Math.round(tdee * 1.1);
-  return Math.round(tdee);
+  const result = Math.round(tdee * (p.goal === 'lose' ? 0.85 : p.goal === 'gain' ? 1.1 : 1));
+  return result > 0 ? result : undefined;
 }
 
 /** Ориентировочное БЖУ нормы: белок 1.4 г/кг, жиры 30% энергии, остаток — углеводы */
-export function macroNorm(p: UserProfile): { protein: number; fat: number; carbs: number } {
+export function macroNorm(p: UserProfile) {
   const target = dailyNorm(p);
+  if (!target) return undefined;
   const protein = Math.round(p.weight * 1.4);
   const fat = Math.round((target * 0.3) / 9);
   const carbs = Math.max(0, Math.round((target - protein * 4 - fat * 9) / 4));

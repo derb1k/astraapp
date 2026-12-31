@@ -8,7 +8,7 @@ import type { Change } from './sync-types';
 export function sampleDiary(): Change[] {
   const today = todayISO();
   const result: Change[] = [
-    { profile: { setupComplete: true, weight: 73, startingWeight: 75, targetWeight: 70, waterGoal: 2000 } },
+    { profile: { setupComplete: true, confirmedByUser: true, weight: 73, startingWeight: 75, targetWeight: 70, waterGoal: 2000 } },
   ];
   for (let i = 13; i >= 0; i--) {
     const date = shiftDay(today, -i);

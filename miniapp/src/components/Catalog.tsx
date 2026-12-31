@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { foodById, foodLabel, searchFoods } from '../data/foods';
 import { useStore } from '../lib/store';
+import { rankFoods, searchText } from '../../server/src/shared/food-search';
 import { useLocale } from '../lib/locale';
 import { lookupFoods } from '../lib/api';
 import { validBarcode } from '../../server/src/shared/barcode';
@@ -55,12 +56,25 @@ function useSearch(query: string) {
     };
   }, [q, code]);
   const items = new Map<string, FoodItem>();
-  for (const f of [...searchFoods(q), ...extra, ...ref]) items.set(f.id, f);
-  return { items: [...items.values()], status };
+  for (const f of [...searchFoods(q), ...ref, ...extra]) items.set(f.id, f);
+  const all = [...items.values()];
+  if (!q || code) return { items: all, status };
+  // Rank across sources. Keep brand matches returned only by the upstream index.
+  const ranked = rankFoods(
+    q,
+    all.map((food) => ({ food, text: searchText(food) })),
+  );
+  const matched = new Set(ranked.map((f) => f.id));
+  return { items: [...ranked, ...extra.filter((f) => !matched.has(f.id))], status };
 }
 
-type CatalogProps = { pick: (food: FoodItem | 'manual') => void; q: string; setQ: (value: string) => void };
-export function Catalog({ pick, q, setQ }: CatalogProps) {
+type CatalogProps = {
+  addWater?: () => void;
+  pick: (food: FoodItem | 'manual') => void;
+  q: string;
+  setQ: (value: string) => void;
+};
+export function Catalog({ pick, q, setQ, addWater }: CatalogProps) {
   const { t } = useLocale();
   const [tab, setTab] = useState(0);
   const [edit, setEdit] = useState<Recipe | 'new' | null>(null);
@@ -77,7 +91,15 @@ export function Catalog({ pick, q, setQ }: CatalogProps) {
     );
   return (
     <>
-      <Search initialTab={tab} q={q} setQ={setQ} select={pick} edit={setEdit} manual={() => pick('manual')} />
+      <Search
+        addWater={addWater}
+        initialTab={tab}
+        q={q}
+        setQ={setQ}
+        select={pick}
+        edit={setEdit}
+        manual={() => pick('manual')}
+      />
       <p className="credits">
         Food nutrition data from{' '}
         <a href="https://tempolife.app" target="_blank" rel="noreferrer">
@@ -107,8 +129,10 @@ function Search({
   select,
   edit,
   manual,
+  addWater,
   initialTab = 0,
 }: {
+  addWater?: () => void;
   initialTab?: number;
   q: string;
   setQ: (v: string) => void;
@@ -121,14 +145,17 @@ function Search({
   const [tab, setTab] = useState(initialTab);
   const [scan, setScan] = useState(false);
   const [error, setError] = useState(false);
-  const mine = records.products.some((f) => f.barcode === q.replace(/[\s-]/g, ''));
+  const code = q.replace(/[\s-]/g, '');
+  const savedPack = validBarcode(code) ? records.favorites.find((f) => f.id === 'off-' + code) : undefined;
+  const mine = !!savedPack || records.products.some((f) => f.barcode === code);
   const { items, status } = useSearch(tab === 0 && !mine ? q : '');
   const [personal, setPersonal] = useState<FoodItem | 'new' | null>(null);
-  const code = q.replace(/[\s-]/g, '');
   const products = records.products;
   const local = products.filter(
     (f) => f.name.toLowerCase().includes(q.trim().toLowerCase()) || f.barcode === code,
   );
+  // A personally entered label takes precedence. Saved OFF cards also work offline.
+  if (!local.length && savedPack && tab === 0) local.push(savedPack);
   if (personal)
     return (
       <PersonalFood
@@ -146,7 +173,8 @@ function Search({
   const recentIds = [...new Set([...meals].reverse().map((m) => m.foodId))];
   const recent = recentIds
     .map(
-      (id) => foodById.get(id) ?? products.find((f) => f.id === id) ?? records.favorites.find((f) => f.id === id),
+      (id) =>
+        foodById.get(id) ?? products.find((f) => f.id === id) ?? records.favorites.find((f) => f.id === id),
     )
     .filter((f): f is FoodItem => !!f)
     .slice(0, 4);
@@ -163,6 +191,10 @@ function Search({
           ? local
           : recipes;
   const statusLabel: Record<string, string> = {
+    limited: t(
+      'Поиск по упаковкам занят. Попробуй через минуту.',
+      'Packaged food search is busy. Retry in a minute.',
+    ),
     invalid: t('Проверь цифры и контрольную сумму штрихкода.', 'Check barcode digits and checksum.'),
     incomplete: t(
       'В базе нет полных КБЖУ. Введи их с упаковки.',
@@ -201,7 +233,11 @@ function Search({
           </span>
         </button>
         {tab === 3 && (
-          <button type="button" aria-label={t('Изменить продукт', 'Edit food')} onClick={() => setPersonal(f)}>
+          <button
+            type="button"
+            aria-label={t('Изменить продукт', 'Edit food')}
+            onClick={() => setPersonal(f)}
+          >
             <Icon name="edit" size={18} />
           </button>
         )}
@@ -230,7 +266,13 @@ function Search({
           t('Избранное', 'Favorites'),
           ...(edit ? [t('Рецепты', 'Recipes'), t('Мои', 'My foods')] : []),
         ].map((title, i) => (
-          <button type="button" key={i} className="chip" aria-pressed={tab === i} onClick={() => changeTab(i)}>
+          <button
+            type="button"
+            key={i}
+            className="chip"
+            aria-pressed={tab === i}
+            onClick={() => changeTab(i)}
+          >
             {title}
           </button>
         ))}
@@ -290,9 +332,19 @@ function Search({
               }}
             />
           )}
+          {savedPack && local.includes(savedPack) && (
+            <small>
+              {t('Из избранного. Сверь значения с упаковкой.', 'From favorites. Check against the label.')}
+            </small>
+          )}
           {edit && validBarcode(code) && !local.some((f) => f.barcode === code) && (
             <button className="link" onClick={() => setPersonal('new')}>
               + {t('Сохранить продукт с этим кодом', 'Save food with this barcode')}
+            </button>
+          )}
+          {addWater && /^(вода|water)$/i.test(q.trim()) && (
+            <button type="button" className="secondary" onClick={addWater}>
+              {t('Записать 250 мл воды', 'Log 250 ml of water')}
             </button>
           )}
           {manual && (
@@ -319,17 +371,19 @@ function Search({
         </button>
       )}
       {list.filter((f) => tab !== 0 || q || !recent.some((r) => r.id === f.id)).map(row)}
-      {!list.length && (!status || tab !== 0) && (
-        <p>
-          {tab === 3
-            ? t('Здесь будут продукты с твоими данными.', 'Save your own label values here.')
-            : tab === 1
-              ? t('Нажми на сердечко рядом с продуктом.', 'Tap a heart next to a food.')
-              : tab === 2
-                ? t('Сохрани ингредиенты и вес готового блюда.', 'Save ingredients and cooked weight.')
-                : t('Нет совпадений. Попробуй другое название.', 'No results. Try a different name.')}
-        </p>
-      )}
+      {!list.length &&
+        (!status || tab !== 0 || status === 'unavailable' || status === 'limited') &&
+        !(addWater && /^(вода|water)$/i.test(q.trim())) && (
+          <p>
+            {tab === 3
+              ? t('Здесь будут продукты с твоими данными.', 'Save your own label values here.')
+              : tab === 1
+                ? t('Нажми на сердечко рядом с продуктом.', 'Tap a heart next to a food.')
+                : tab === 2
+                  ? t('Сохрани ингредиенты и вес готового блюда.', 'Save ingredients and cooked weight.')
+                  : t('Нет совпадений. Попробуй другое название.', 'No results. Try a different name.')}
+          </p>
+        )}
     </>
   );
 }
@@ -401,7 +455,10 @@ function RecipeEditor({ original, close }: { original?: Recipe; close: () => voi
             }
           />
           {unit}
-          <button aria-label={t('Убрать', 'Remove')} onClick={() => setParts(parts.filter((_, j) => i !== j))}>
+          <button
+            aria-label={t('Убрать', 'Remove')}
+            onClick={() => setParts(parts.filter((_, j) => i !== j))}
+          >
             <Icon name="close" />
           </button>
         </div>
@@ -429,8 +486,8 @@ function RecipeEditor({ original, close }: { original?: Recipe; close: () => voi
       <p>{t('Взвесь блюдо после приготовления без посуды.', 'Weigh the cooked food without the dish.')}</p>
       {valid && result && (
         <p className="recipe-result">
-          {t('На 100 г', 'Per 100 g')} · {number(result.kcal)} {kcal} · {t('Б', 'P')} {number(result.protein)} ·{' '}
-          {t('Ж', 'F')} {number(result.fat)} · {t('У', 'C')} {number(result.carbs)}
+          {t('На 100 г', 'Per 100 g')} · {number(result.kcal)} {kcal} · {t('Б', 'P')} {number(result.protein)}{' '}
+          · {t('Ж', 'F')} {number(result.fat)} · {t('У', 'C')} {number(result.carbs)}
         </p>
       )}
       {error && <p role="alert">{t('Не удалось сохранить рецепт.', 'Could not save recipe.')}</p>}

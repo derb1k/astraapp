@@ -1,4 +1,4 @@
-import { foodMatcher, searchText } from '../shared/food-search.js';
+import { rankFoods, searchText } from '../shared/food-search.js';
 import { createRequire } from 'node:module';
 import type { FoodItem } from '../shared/types.js';
 
@@ -186,9 +186,5 @@ const all = [...FOODS, ...foods.flatMap((_, i) => (curated.has(i) ? [] : [item(i
 );
 const index = all.map((food) => ({ food, text: searchText(food) }));
 export function searchReference(query: string, limit: number) {
-  const match = foodMatcher(query);
-  return index
-    .filter((r) => match(r.text))
-    .slice(0, limit)
-    .map((r) => r.food);
+  return rankFoods(query, index).slice(0, limit);
 }

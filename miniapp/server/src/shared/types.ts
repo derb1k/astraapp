@@ -47,6 +47,8 @@ export interface UserProfile {
   goal: 'lose' | 'maintain' | 'gain';
   customGoal: number | null;
   setupComplete?: boolean;
+  // Older clients marked a lone weight entry as completed setup.
+  confirmedByUser?: boolean;
   waterGoal?: number | null;
   targetWeight?: number | null;
   startingWeight?: number | null;
@@ -67,6 +69,8 @@ export interface PetState {
 
 /** Полное состояние пользователя — ответ GET /api/state и тело POST /api/sync */
 export interface SyncPayload {
+  // A hydration preference can exist before a person fills out the profile.
+  waterGoal?: number | null;
   records?: RecordsData;
   meals: MealEntry[];
   profile: UserProfile | null;

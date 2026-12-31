@@ -27,7 +27,15 @@ type View = SyncPayload & { records: RecordsData; pet: PetState; profile: UserPr
 export const defaults: View = {
   records: emptyRecords(),
   meals: [],
-  profile: { gender: 'm', age: 28, weight: 75, height: 178, activity: 1.375, goal: 'maintain', customGoal: null },
+  profile: {
+    gender: 'm',
+    age: 28,
+    weight: 75,
+    height: 178,
+    activity: 1.375,
+    goal: 'maintain',
+    customGoal: null,
+  },
   pet: { species: 'cat', name: 'Персик', xp: 0, mood: 70, petsCount: 0, achievements: [] },
   savedAt: '1970-01-01T00:00:00.000Z',
 };
@@ -36,7 +44,18 @@ export const defaults: View = {
 export function materialize({ base, pending, legacy }: Journal): View {
   base ??= legacy ?? null;
   const entries = new Map((base?.meals ?? []).map((m) => [m.id, m]));
-  const profile = { ...defaults.profile, ...base?.profile };
+  const profile = { ...defaults.profile, waterGoal: base?.waterGoal, ...base?.profile };
+  // A pre-fix client marked the default profile complete after a single
+  // measurement. Ask for review, retaining every field and the history.
+  if (
+    base?.profile?.setupComplete &&
+    !profile.confirmedByUser &&
+    (['gender', 'age', 'height', 'activity', 'goal'] as const).every(
+      (k) => profile[k] === defaults.profile[k],
+    )
+  ) {
+    profile.setupComplete = false;
+  }
   const records = emptyRecords();
   if (base?.records) {
     for (const key of Object.keys(records) as (keyof RecordsData)[])
@@ -50,10 +69,12 @@ export function materialize({ base, pending, legacy }: Journal): View {
         (a, b) => (!a || b.date > a.date || (b.date === a.date && b.at >= a.at) ? b : a),
         undefined,
       );
-      applyRecord(records, {
-        collection: 'goals',
-        value: { id: change.goalDate, kcal: dailyNorm({ ...profile, weight: latest?.kg ?? profile.weight }) },
-      });
+      const kcal = dailyNorm({ ...profile, weight: latest?.kg ?? profile.weight });
+      if (kcal !== undefined)
+        applyRecord(records, {
+          collection: 'goals',
+          value: { id: change.goalDate, kcal },
+        });
     } else if ('collection' in change) applyRecord(records, change);
     else if ('add' in change) {
       if (!entries.has(change.add.id)) entries.set(change.add.id, change.add);
@@ -78,10 +99,17 @@ export function materialize({ base, pending, legacy }: Journal): View {
     ) {
       profile.previousWeight = base.profile.weight;
     }
-    profile.setupComplete = true;
     profile.weight = records.weights[records.weights.length - 1].kg;
   }
 
+  if (profile.age < 18) {
+    // Drop unsent targets from an adult draft if the age was corrected before sync.
+    records.goals = [...(base?.records?.goals ?? [])];
+    profile.goal = 'maintain';
+    profile.customGoal = null;
+    profile.targetWeight = null;
+    profile.startingWeight = null;
+  }
   records.goals.sort((a, b) => a.id.localeCompare(b.id));
   return { ...(base ?? defaults), records, meals, profile, pet: withProgress(pet, meals) };
 }

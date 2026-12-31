@@ -208,3 +208,50 @@ test('validates new fields and keeps them when an older diary syncs', async () =
   assert.equal(state.profile.waterGoal, 2000);
   assert.equal(state.profile.targetWeight, 70);
 });
+
+test('age and profile restrictions cover manual, calculated, weight and historical goals', async () => {
+  const token = await login();
+  const records = {
+    weights: [],
+    drinks: [],
+    recipes: [],
+    favorites: [],
+    goals: [{ id: '2026-03-01', kcal: 1700 }],
+  };
+  const child = { ...profile, age: 17, setupComplete: true };
+  for (const change of [
+    { profile: { ...child, goal: 'lose' } },
+    { profile: { ...child, customGoal: 1200 } },
+    { profile: { ...child, targetWeight: 55 } },
+    { profile: child, records },
+    { profile: null, records },
+    { profile: { ...child, age: 17.5 } },
+  ])
+    assert.equal((await request('sync', { ...empty, ...change }, token)).status, 400);
+  const response = await request('sync', { ...empty, profile: child }, token);
+  assert.equal(response.status, 200);
+  const adult = { ...child, age: 18, customGoal: 2100 };
+  assert.equal((await request('sync', { ...empty, baseRevision: 1, profile: adult }, token)).status, 200);
+});
+
+test('Russian reference ranking covers audit cases without changing nutrition or percentages', async () => {
+  const search = async (q) => (await (await request('foods/search?q=' + encodeURIComponent(q))).json()).items;
+  for (const [q, expected] of [
+    ['овсянка', 'Овсяная каша'],
+    ['гречка', 'Гречневая каша'],
+    ['греча', 'Гречневая каша'],
+    ['банан', 'Банан'],
+    ['бананы', 'Банан'],
+    ['куриная грудка', 'Куриная грудка'],
+    ['куриная грутка', 'Куриная грудка'],
+    ['яйца вареные', 'Яйцо вкрутую'],
+    ['молоко 2,5%', 'Молоко 2,5%'],
+    ['киноа', 'Quinoa, cooked'],
+    ['борщ', 'Борщ'],
+    ['гречка сухая', 'Гречневая крупа сухая'],
+  ])
+    assert.equal((await search(q))[0]?.name, expected, q);
+  assert.ok(!(await search('творог 5%')).some((f) => f.name === 'Творог 4%'));
+  assert.ok(!(await search('вода')).some((f) => f.name.startsWith('Тунец')));
+  assert.ok(!(await search('овсянка')).some((f) => f.name.startsWith('Гречневая')));
+});

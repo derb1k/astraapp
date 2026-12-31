@@ -33,7 +33,7 @@ export default function Stats({ today, onAchievements }: { today: string; onAchi
   const liquid = metric === 'water' || metric === 'fluid';
   const logged = series.filter((d) => (liquid ? d.drank : d.logged)).length;
   const target = (key: string) =>
-    metric === 'kcal'
+    metric === 'kcal' && dailyNorm(profile) !== undefined
       ? (normOn(key, records) ?? (key === today ? dailyNorm(profile) : undefined))
       : metric === 'water'
         ? profile.waterGoal
@@ -74,7 +74,8 @@ export default function Stats({ today, onAchievements }: { today: string; onAchi
           </div>
           <div className="average">{format(average(series, metric))}</div>
           <small>
-            {t('В среднем за день', 'Daily average')} · {t('Дней с записями', 'Days logged')} {logged} / {days}
+            {t('В среднем за день', 'Daily average')} · {t('Дней с записями', 'Days logged')} {logged} /{' '}
+            {days}
           </small>
           <div className={'chart ' + (liquid ? 'aqua' : '')}>
             {series.map((d, i) => (
@@ -93,7 +94,9 @@ export default function Stats({ today, onAchievements }: { today: string; onAchi
                     ...(!d[metric] ? { background: 'var(--track)' } : {}),
                   }}
                 />
-                <small>{i % (days === 7 ? 1 : days === 14 ? 2 : 5) === 0 ? asDate(d.key).getDate() : ''}</small>
+                <small>
+                  {i % (days === 7 ? 1 : days === 14 ? 2 : 5) === 0 ? asDate(d.key).getDate() : ''}
+                </small>
               </button>
             ))}
           </div>
@@ -107,7 +110,7 @@ export default function Stats({ today, onAchievements }: { today: string; onAchi
               </small>
             )}
           </div>
-          {metric === 'kcal' && (
+          {metric === 'kcal' && dailyNorm(profile) !== undefined && (
             <details>
               <summary>{t('История целей', 'Goal history')}</summary>
               <p>{t('Последняя цель за каждый день изменения.', 'Last goal on each day it changed.')}</p>
@@ -179,12 +182,14 @@ function Report({ today }: { today: string }) {
           {t('Сравнение с', 'Compared with')} {range(shiftDay(start, -7), shiftDay(end, -7))}
         </small>
         <div className="dots">
-          {Array.from({ length: 7 }, (_, i) => days[i] ?? { key: shiftDay(start, i), logged: false }).map((d) => (
-            <div className={d.key > today ? 'future' : ''} key={d.key}>
-              <b>{dateLabel(asDate(d.key), { weekday: 'short' })}</b>
-              <span className={d.logged ? 'marked' : ''}>{asDate(d.key).getDate()}</span>
-            </div>
-          ))}
+          {Array.from({ length: 7 }, (_, i) => days[i] ?? { key: shiftDay(start, i), logged: false }).map(
+            (d) => (
+              <div className={d.key > today ? 'future' : ''} key={d.key}>
+                <b>{dateLabel(asDate(d.key), { weekday: 'short' })}</b>
+                <span className={d.logged ? 'marked' : ''}>{asDate(d.key).getDate()}</span>
+              </div>
+            ),
+          )}
         </div>
         <small>
           {t('Дней с едой', 'Food days')} · {days.filter((d) => d.logged).length} / {count}　

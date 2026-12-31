@@ -1,9 +1,9 @@
 import { useLocale } from '../lib/locale';
 import { Icon } from './Icon';
 
-export default function CalorieRing({ value, max }: { value: number; max: number }) {
+export default function CalorieRing({ value, max }: { value: number; max?: number }) {
   const { t, kcal } = useLocale();
-  const pct = max > 0 ? Math.min(value / max, 1) * 100 : 0;
+  const pct = max && max > 0 ? Math.min(value / max, 1) * 100 : 0;
   return (
     <div className="ring">
       <svg viewBox="0 0 160 160" aria-hidden="true">
@@ -24,9 +24,10 @@ export default function CalorieRing({ value, max }: { value: number; max: number
         {value}
       </strong>
       <small>
-        {t('из', 'of')} {max} {kcal}
+        {max ? t('из', 'of') + ' ' + max + ' ' : ''}
+        {kcal}
       </small>
-      {value > max && <small>+{value - max}</small>}
+      {max !== undefined && value > max && <small>+{value - max}</small>}
     </div>
   );
 }

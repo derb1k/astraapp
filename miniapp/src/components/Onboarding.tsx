@@ -7,9 +7,9 @@ import { dailyNorm, type UserProfile } from '../lib/types';
 import { Sheet } from './Tracking';
 
 const key = storageKey('skip-profile');
-export function Onboarding() {
+export function Onboarding({ requested, dismiss }: { requested: boolean; dismiss: () => void }) {
   const { t, kcal } = useLocale();
-  const { hasProfile, setup, loadSample } = useStore();
+  const { hasProfile, setup, loadSample, legacyProfile, canLoadSample } = useStore();
   const status = useSyncExternalStore(onSyncStatus, getSyncStatus);
   const [skip, setSkip] = useState(() => {
     try {
@@ -19,9 +19,18 @@ export function Onboarding() {
     }
   });
   const [error, setError] = useState(false);
-  const [values, set] = useState({ weight: '', height: '', age: '', gender: '', activity: '', goal: 'maintain' });
-  if (hasProfile || skip || (status !== 'synced' && status !== 'temporary')) return null;
+  const [keepTarget, setKeepTarget] = useState(false);
+  const [values, set] = useState({
+    weight: '',
+    height: '',
+    age: '',
+    gender: '',
+    activity: '',
+    goal: 'maintain',
+  });
+  if (hasProfile || (!requested && (skip || (status !== 'synced' && status !== 'temporary')))) return null;
   const close = () => {
+    dismiss();
     setSkip(true);
     try {
       localStorage.setItem(key, '1');
@@ -35,15 +44,21 @@ export function Onboarding() {
     age: Number(values.age),
     gender: values.gender as UserProfile['gender'],
     activity: Number(values.activity),
-    goal: values.goal as UserProfile['goal'],
-    customGoal: null,
+    goal: Number(values.age) >= 18 ? (values.goal as UserProfile['goal']) : 'maintain',
+    customGoal: Number(values.age) >= 18 && keepTarget ? (legacyProfile?.customGoal ?? null) : null,
+    setupComplete: true,
   };
   const fields = [
     ['age', t('Возраст', 'Age'), 10, 100],
     ['height', t('Рост, см', 'Height, cm'), 100, 250],
     ['weight', t('Вес, кг', 'Weight, kg'), 25, 350],
   ] as const;
-  const ready = p.gender && p.activity && fields.every(([k, , min, max]) => p[k] >= min && p[k] <= max);
+  const adult = Number.isInteger(p.age) && p.age >= 18 && p.age <= 100;
+  const ready =
+    Number.isInteger(p.age) &&
+    p.gender &&
+    p.activity &&
+    fields.every(([k, , min, max]) => p[k] >= min && p[k] <= max);
   const select = (key: 'gender' | 'goal' | 'activity', label: string, options: string[][]) => (
     <label className="field">
       {label}
@@ -60,7 +75,10 @@ export function Onboarding() {
     </label>
   );
   return (
-    <Sheet title={t('Добро пожаловать!', 'Welcome!')} close={close}>
+    <Sheet
+      title={requested ? t('Настроить профиль', 'Set up profile') : t('Добро пожаловать!', 'Welcome!')}
+      close={close}
+    >
       {status === 'temporary' && (
         <small>
           {t(
@@ -71,11 +89,38 @@ export function Onboarding() {
       )}
       <p>
         {t(
-          'Настроим дневник и рассчитаем примерную цель на день.',
-          'Let’s set up your diary and estimate a daily goal.',
+          'Укажи свои данные или начни вести дневник без анкеты.',
+          'Enter your details or start a diary without a profile.',
         )}
       </p>
-      {import.meta.env.MODE === 'standalone' && (
+      {legacyProfile && (
+        <>
+          <p>
+            {t(
+              'В старом профиле могли остаться примерные данные. Подтверди параметры заново. История сохранится.',
+              'Your previous profile may contain sample values. Confirm your details again. Your history is safe.',
+            )}
+          </p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              set({
+                gender: legacyProfile.gender,
+                age: String(legacyProfile.age),
+                weight: String(legacyProfile.weight),
+                height: String(legacyProfile.height),
+                activity: String(legacyProfile.activity),
+                goal: legacyProfile.goal,
+              });
+              setKeepTarget(!!legacyProfile.customGoal && legacyProfile.age >= 18);
+            }}
+          >
+            {t('Загрузить для проверки', 'Load for review')}
+          </button>
+        </>
+      )}
+      {canLoadSample && (
         <button
           className="secondary more-food"
           onClick={() => {
@@ -88,7 +133,10 @@ export function Onboarding() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (ready && !setup(p)) setError(true);
+          if (ready) {
+            if (!setup(p)) setError(true);
+            else dismiss();
+          }
         }}
       >
         <div className="field-row">
@@ -119,17 +167,43 @@ export function Onboarding() {
           ['1.725', t('Высокая', 'High')],
           ['1.9', t('Физический труд', 'Physical work')],
         ])}
-        {select('goal', t('Цель', 'Goal'), [
-          ['maintain', t('Поддерживать вес', 'Maintain weight')],
-          ['lose', t('Снизить вес', 'Lose weight')],
-          ['gain', t('Набрать вес', 'Gain weight')],
-        ])}
-        <div className="norm" aria-live="polite">
-          <small>{t('Оценка по формуле Миффлина — Сан Жеора', 'Mifflin–St Jeor estimate')}</small>
-          <div className="average">
-            {ready ? dailyNorm(p) : '—'} {kcal}
-          </div>
-        </div>
+        {adult ? (
+          <>
+            {select('goal', t('Цель', 'Goal'), [
+              ['maintain', t('Поддерживать вес', 'Maintain weight')],
+              ['lose', t('Снизить вес', 'Lose weight')],
+              ['gain', t('Набрать вес', 'Gain weight')],
+            ])}
+            {legacyProfile?.customGoal && legacyProfile.age >= 18 && (
+              <label className="save-favorite">
+                <input
+                  type="checkbox"
+                  checked={keepTarget}
+                  onChange={(e) => setKeepTarget(e.target.checked)}
+                />
+                {t('Сохранить прежнюю ручную цель', 'Keep previous manual goal')} · {legacyProfile.customGoal}{' '}
+                {kcal}
+              </label>
+            )}
+            <div className="norm" aria-live="polite">
+              <small>
+                {p.customGoal
+                  ? t('Своя цель', 'Personal goal')
+                  : t('Оценка по формуле Миффлина — Сан Жеора', 'Mifflin–St Jeor estimate')}
+              </small>
+              <div className="average">
+                {ready ? (dailyNorm(p) ?? '—') : '—'} {kcal}
+              </div>
+            </div>
+          </>
+        ) : (
+          <p className="norm" aria-live="polite">
+            {t(
+              'Расчёт целей доступен с 18 лет. Без цели можно вести дневник и сохранять замеры.',
+              'Goal estimates are for adults 18 and over. You can keep a diary and log measurements without a goal.',
+            )}
+          </p>
+        )}
         {error && <p role="alert">{t('Не удалось сохранить профиль.', 'Could not save your profile.')}</p>}
         <button className="primary" disabled={!ready}>
           {t('Начать вести дневник', 'Start my diary')}

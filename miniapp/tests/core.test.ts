@@ -6,7 +6,7 @@ import { applyPetting, isSpeciesUnlocked, levelFromXp, withProgress } from '../s
 import { defaults, materialize, type Journal } from '../src/lib/sync-types';
 import { syncJournal } from '../src/lib/sync';
 import { pull, push } from '../src/lib/api';
-import type { MealEntry } from '../src/lib/types';
+import { dailyNorm, macroNorm, type MealEntry } from '../src/lib/types';
 
 vi.mock('../src/lib/api', () => ({ pull: vi.fn(), push: vi.fn(), setStatus: vi.fn() }));
 // Historical portion used by existing clients before the reference catalog update.
@@ -205,7 +205,7 @@ describe('calendar summaries', () => {
     const { records } = materialize({
       base: defaults,
       pending: [
-        { profile: { customGoal: 2100 } },
+        { profile: { setupComplete: true, customGoal: 2100 } },
         { goalDate: '2025-12-30' },
         { profile: { customGoal: 2200 } },
         { goalDate: '2025-12-30' },
@@ -217,5 +217,49 @@ describe('calendar summaries', () => {
     expect(normOn('2025-12-29', records)).toBeUndefined();
     expect(normOn('2025-12-31', records)).toBe(2200);
     expect(normOn('2026-01-03', records)).toBe(2300);
+  });
+});
+
+describe('profile confirmation and legacy data', () => {
+  it('requires review of auto-completed defaults without erasing old goals or measurements', () => {
+    const records = {
+      ...defaults.records,
+      goals: [{ id: '2026-03-01', kcal: 2200 }],
+      weights: [{ id: 'w', date: '2026-03-01', at: 10, kg: 78 }],
+    };
+    const base = {
+      ...defaults,
+      profile: { ...defaults.profile, setupComplete: true, customGoal: 2200 },
+      records,
+    };
+    const view = materialize({ base, pending: [] });
+    expect(view.profile.setupComplete).toBe(false);
+    expect(view.profile.customGoal).toBe(2200);
+    expect(view.profile.weight).toBe(78);
+    expect(view.records).toEqual(records);
+    expect(dailyNorm(view.profile)).toBeUndefined();
+    const confirmed = materialize({
+      base,
+      pending: [{ profile: { setupComplete: true, confirmedByUser: true } }],
+    });
+    expect(dailyNorm(confirmed.profile)).toBe(2200);
+    expect(dailyNorm(materialize({ base: confirmed, pending: [] }).profile)).toBe(2200);
+  });
+
+  it('never calculates macros or targets before confirmation or for a minor with old settings', () => {
+    for (const profile of [
+      defaults.profile,
+      { ...defaults.profile, age: 17, setupComplete: true, customGoal: 2100 },
+    ]) {
+      expect(dailyNorm(profile)).toBeUndefined();
+      expect(macroNorm(profile)).toBeUndefined();
+    }
+    const base = { ...defaults, profile: { ...defaults.profile, setupComplete: true, age: 31 } };
+    const corrected = materialize({
+      base,
+      pending: [{ profile: { customGoal: 2000 } }, { goalDate: '2026-03-01' }, { profile: { age: 17 } }],
+    });
+    expect(corrected.records.goals).toEqual([]);
+    expect(corrected.profile.customGoal).toBeNull();
   });
 });
