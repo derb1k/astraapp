@@ -1,11 +1,12 @@
 import { applyRecord, emptyRecords, type RecordChange } from '../../server/src/shared/records';
-import type { RecordsData } from './types';
+import { dailyNorm, type RecordsData } from './types';
 import type { MealEntry, PetState, UserProfile } from './types';
 import type { SyncPayload } from '../../server/src/shared/types';
 import { applyPetting, withProgress } from '../../server/src/shared/progress';
 
 export type { SyncPayload };
 export type Change =
+  | { goalDate: string }
   | RecordChange
   | { add: MealEntry }
   | { update: MealEntry }
@@ -39,11 +40,21 @@ export function materialize({ base, pending, legacy }: Journal): View {
   const records = emptyRecords();
   if (base?.records) {
     for (const key of Object.keys(records) as (keyof RecordsData)[])
-      Object.assign(records, { [key]: [...base.records[key]] });
+      Object.assign(records, { [key]: [...(base.records[key] ?? [])] });
   }
   let pet = { ...defaults.pet, ...base?.pet };
+
   for (const change of pending) {
-    if ('collection' in change) applyRecord(records, change);
+    if ('goalDate' in change) {
+      const latest = records.weights.reduce<(typeof records.weights)[number] | undefined>(
+        (a, b) => (!a || b.date > a.date || (b.date === a.date && b.at >= a.at) ? b : a),
+        undefined,
+      );
+      applyRecord(records, {
+        collection: 'goals',
+        value: { id: change.goalDate, kcal: dailyNorm({ ...profile, weight: latest?.kg ?? profile.weight }) },
+      });
+    } else if ('collection' in change) applyRecord(records, change);
     else if ('add' in change) {
       if (!entries.has(change.add.id)) entries.set(change.add.id, change.add);
     } else if ('update' in change) {
@@ -70,5 +81,7 @@ export function materialize({ base, pending, legacy }: Journal): View {
     profile.setupComplete = true;
     profile.weight = records.weights[records.weights.length - 1].kg;
   }
+
+  records.goals.sort((a, b) => a.id.localeCompare(b.id));
   return { ...(base ?? defaults), records, meals, profile, pet: withProgress(pet, meals) };
 }

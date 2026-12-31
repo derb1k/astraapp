@@ -165,3 +165,46 @@ test('barcode service validates GTIN, uses production host, caches and never fil
     '100.0',
   );
 });
+
+test('validates new fields and keeps them when an older diary syncs', async () => {
+  const token = await login();
+  const legacy = { weights: [], drinks: [], recipes: [], favorites: [] };
+  const personal = {
+    id: 'custom-7',
+    name: 'Test',
+    category: 'custom',
+    barcode: '4006381333931',
+    defaultPortion: 100,
+    emoji: '🍞',
+    kcal: 100,
+    fat: 2,
+    protein: 3,
+    carbs: 17,
+  };
+  const body = { id: 'b', date: '2026-04-04', part: 'waist', cm: 85 };
+  const records = { ...legacy, products: [personal], body: [body], goals: [{ id: '2026-04-04', kcal: 2100 }] };
+  for (const patch of [
+    { profile: { ...profile, waterGoal: -1 } },
+    { profile: { ...profile, targetWeight: 0 } },
+    { records: { ...records, products: [{ ...personal, barcode: '123' }] } },
+    { records: { ...records, body: [{ ...body, part: 'nose' }] } },
+    { records: { ...records, goals: [{ id: '2026-02-30', kcal: 1800 }] } },
+    { meals: [{ ...meal, beverage: true, unit: 'g' }] },
+  ])
+    assert.equal((await request('sync', { ...empty, ...patch }, token)).status, 400);
+  assert.equal(
+    (
+      await request(
+        'sync',
+        { ...empty, records, profile: { ...profile, waterGoal: 2000, targetWeight: 70 } },
+        token,
+      )
+    ).status,
+    200,
+  );
+  const previous = await request('sync', { ...empty, baseRevision: 1, records: legacy }, token);
+  const { state } = await previous.json();
+  assert.deepEqual(state.records, records);
+  assert.equal(state.profile.waterGoal, 2000);
+  assert.equal(state.profile.targetWeight, 70);
+});

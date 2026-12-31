@@ -1,3 +1,5 @@
+import { CopyMeals } from '../components/CopyMeals';
+import { normOn } from '../lib/summary';
 import { Drinks } from '../components/Tracking';
 import { useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
@@ -8,7 +10,7 @@ import { Icon } from '../components/Icon';
 import type { AddTarget } from './Add';
 
 export default function Diary({ today, open }: { today: string; open: (target: AddTarget) => void }) {
-  const { meals, profile } = useStore();
+  const { meals, profile, records } = useStore();
   const { t, dateLabel, kcal } = useLocale();
   const [selected, setSelected] = useState(today);
   const day = new Date(selected + 'T12:00:00');
@@ -19,7 +21,8 @@ export default function Diary({ today, open }: { today: string; open: (target: A
   const count = new Date(year, month + 1, 0).getDate();
   const jump = (n: number) => setSelected(todayISO(new Date(year, month + n, 1)));
   const entries = meals.filter((m) => m.date === selected);
-  const norm = dailyNorm(profile);
+  const goalFor = (key: string) => normOn(key, records) ?? (key >= today ? dailyNorm(profile) : undefined);
+  const norm = goalFor(selected);
   const byDay = useMemo(() => {
     const map = new Map<string, number>();
     for (const m of meals) map.set(m.date, (map.get(m.date) ?? 0) + m.kcal);
@@ -56,7 +59,7 @@ export default function Diary({ today, open }: { today: string; open: (target: A
                 aria-pressed={key === selected}
                 onClick={() => setSelected(key)}
                 style={i === 0 ? { gridColumnStart: start + 1 } : undefined}
-                className={value === undefined ? '' : value > norm ? 'above' : 'logged'}
+                className={value === undefined ? '' : value > (goalFor(key) ?? Infinity) ? 'above' : 'logged'}
               >
                 {i + 1}
                 {value !== undefined && <small>{Math.round(value)}</small>}
@@ -66,7 +69,7 @@ export default function Diary({ today, open }: { today: string; open: (target: A
         </div>
         <div className="line legend">
           <small>
-            {t('Цель', 'Goal')} · {norm} {kcal}
+            {t('Цель', 'Goal')} · {norm === undefined ? '—' : norm + ' ' + kcal}
           </small>
           <button className="link" onClick={() => setSelected(today)}>
             {t('Сегодня', 'Today')}
@@ -81,6 +84,7 @@ export default function Diary({ today, open }: { today: string; open: (target: A
           <Icon name="plus" />
           {t('Добавить еду', 'Add food')}
         </button>
+        <CopyMeals key={selected} date={selected} />
         <Meals entries={entries} open={open} />
       </section>
       <Drinks key={selected} date={selected} />

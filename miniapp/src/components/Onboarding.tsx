@@ -9,7 +9,7 @@ import { Sheet } from './Tracking';
 const key = storageKey('skip-profile');
 export function Onboarding() {
   const { t, kcal } = useLocale();
-  const { hasProfile, setup } = useStore();
+  const { hasProfile, setup, loadSample } = useStore();
   const status = useSyncExternalStore(onSyncStatus, getSyncStatus);
   const [skip, setSkip] = useState(() => {
     try {
@@ -20,7 +20,7 @@ export function Onboarding() {
   });
   const [error, setError] = useState(false);
   const [values, set] = useState({ weight: '', height: '', age: '', gender: '', activity: '', goal: 'maintain' });
-  if (hasProfile || skip || status !== 'synced') return null;
+  if (hasProfile || skip || (status !== 'synced' && status !== 'temporary')) return null;
   const close = () => {
     setSkip(true);
     try {
@@ -61,12 +61,30 @@ export function Onboarding() {
   );
   return (
     <Sheet title={t('Добро пожаловать!', 'Welcome!')} close={close}>
+      {status === 'temporary' && (
+        <small>
+          {t(
+            'Хранилище недоступно. Записи останутся только до перезагрузки.',
+            'Storage unavailable. Entries will last only until reload.',
+          )}
+        </small>
+      )}
       <p>
         {t(
           'Настроим дневник и рассчитаем примерную цель на день.',
           'Let’s set up your diary and estimate a daily goal.',
         )}
       </p>
+      {import.meta.env.MODE === 'standalone' && (
+        <button
+          className="secondary more-food"
+          onClick={() => {
+            if (!loadSample()) setError(true);
+          }}
+        >
+          {t('Открыть пример за 14 дней', 'Explore a 14-day example')}
+        </button>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();

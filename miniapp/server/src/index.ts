@@ -60,6 +60,8 @@ function validateState(body: unknown): SyncPayload {
       new Date(m.date).toISOString().slice(0, 10) !== m.date
     )
       throw bad('meal.date: формат YYYY-MM-DD');
+    if (m.beverage !== undefined && (typeof m.beverage !== 'boolean' || m.unit !== 'ml'))
+      throw bad('meal.beverage');
     if (m.unit !== undefined && m.unit !== 'ml' && m.unit !== 'g') throw bad('meal.unit');
     if (m.source !== undefined && typeof m.source !== 'string') throw bad('meal.source');
     if (!MEAL_TYPES.includes(m.mealType)) throw bad('meal.mealType недопустим');
@@ -94,6 +96,10 @@ function validateState(body: unknown): SyncPayload {
     (!Number.isFinite(p.previousWeight) || p.previousWeight < 25 || p.previousWeight > 350)
   )
     throw bad('invalid previous weight');
+  if (p.waterGoal != null && (!Number.isInteger(p.waterGoal) || p.waterGoal < 1 || p.waterGoal > 10000))
+    throw bad('water goal');
+  for (const kg of [p.targetWeight, p.startingWeight])
+    if (kg != null && (!Number.isFinite(kg) || kg < 25 || kg > 350)) throw bad('weight goal');
   if (p.setupComplete !== undefined && typeof p.setupComplete !== 'boolean') throw bad('invalid profile');
   if (![p.age, p.weight, p.height, p.activity].every(Number.isFinite)) throw bad('profile numbers');
   if (!['m', 'f'].includes(p.gender)) throw bad('profile.gender');
@@ -227,7 +233,13 @@ app.post<{ Body: unknown }>('/api/sync', async (req, reply) => {
     const current = await storage.getState(userId);
     if (expected !== (current ? (current.revision ?? 0) : null))
       return reply.code(409).send({ error: 'state changed' });
-    if (!state.records && current?.records) state.records = current.records;
+    if (current?.records) state.records = { ...current.records, ...state.records };
+    if (current?.profile && state.profile) {
+      for (const field of ['waterGoal', 'targetWeight', 'startingWeight'] as const) {
+        if (state.profile[field] === undefined && current.profile[field] !== undefined)
+          state.profile[field] = current.profile[field];
+      }
+    }
     validateProgress(state, current);
     state.revision = (expected ?? 0) + 1;
     state.savedAt = new Date().toISOString();

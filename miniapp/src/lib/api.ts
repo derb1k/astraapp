@@ -13,7 +13,7 @@ async function req(path: string, init: RequestInit = {}): Promise<Response> {
 
 /* ---------------- статус синхронизации (для UI) ---------------- */
 
-export type SyncStatus = 'storage-error' | 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+export type SyncStatus = 'temporary' | 'storage-error' | 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 
 let status: SyncStatus = 'idle';
 const statusListeners = new Set<(s: SyncStatus) => void>();

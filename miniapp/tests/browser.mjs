@@ -397,3 +397,121 @@ test('save custom nutrition per portion as a reusable favorite', async (t) => {
   await p.locator('#grams').fill('80');
   assert.equal(await p.locator('.preview-macros b').first().textContent(), '200');
 });
+
+test('personal barcode, household portions, batch, copy and undo survive synchronization', async (t) => {
+  const p = await device(t, 112);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  const dlg = p.locator('dialog');
+  const code = '4006381333931';
+  await dlg.locator('.search').fill(code);
+  await dlg.getByText('Сохранить продукт с этим кодом').click();
+  await dlg.getByLabel('Название продукта').fill('Булочки');
+  assert.equal(await dlg.getByLabel('Штрихкод · необязательно').inputValue(), code);
+  for (const [i, n] of [250, 9, 2, 49].entries()) await dlg.locator('.grid4 input').nth(i).fill(String(n));
+  await Promise.all([dlg.getByText('Сохранить продукт').click(), response(p, 'sync')]);
+  await dlg.getByText('Поиск', { exact: true }).click();
+  await dlg.locator('.search').fill(code);
+  await dlg.locator('.meal-name', { hasText: 'Булочки' }).click();
+  await dlg.getByText('Штуки', { exact: true }).click();
+  await dlg.getByLabel('Одна мера').fill('40');
+  await dlg.getByLabel('Количество').fill('2');
+  await dlg.locator('.basket .link').click();
+  await dlg.getByText('Завтрак', { exact: true }).click();
+  await dlg.locator('.more-food').click();
+  assert.equal(await p.locator('.meal-row').count(), 0);
+  await dlg.locator('.search').fill('гречка');
+  await dlg.locator('.meal-name').first().click();
+  await dlg.getByText('Обед', { exact: true }).click();
+  const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.deepEqual(
+    state.meals.map((m) => m.kcal),
+    [200, 184],
+  );
+  const b = await device(t, 112);
+  await open(b);
+  await b.getByText('Дневник', { exact: true }).click();
+  const today = state.meals[0].date;
+  const target = today.slice(0, 8) + (today.endsWith('01') ? '02' : '01');
+  await b.locator('[aria-label="' + target + '"]').click();
+  await b.locator('.copy-food').click();
+  await b.locator('dialog input[type=date]').fill(today);
+  await b.locator('dialog').getByText('Завтрак', { exact: true }).click();
+  const [, copied] = await Promise.all([b.locator('dialog .primary').click(), response(b, 'sync')]);
+  const next = (await copied.json()).state;
+  assert.equal(next.meals.length, 3);
+  assert.equal(next.meals[2].date, target);
+  assert.notEqual(next.meals[2].id, next.meals[0].id);
+  assert.equal(next.records.products[0].barcode, code);
+  await b.locator('.meal-row').click();
+  await b.locator('dialog .remove').click();
+  await Promise.all([b.locator('dialog .danger').click(), response(b, 'sync')]);
+  const [, restored] = await Promise.all([b.locator('#toast button').click(), response(b, 'sync')]);
+  assert.deepEqual((await restored.json()).state.meals, next.meals);
+});
+
+test('one drink with label values follows meal edits and deletion, water has its own goal', async (t) => {
+  const p = await device(t, 113);
+  await open(p);
+  const hydration = p.locator('.hydration');
+  await hydration.locator('.goal-label').click();
+  await hydration.locator('[name=target]').fill('1800');
+  await Promise.all([hydration.getByText('Сохранить цель').click(), response(p, 'sync')]);
+  await hydration.locator('.water-add').click();
+  await hydration.locator('h2 + button').click();
+  const dlg = p.locator('dialog');
+  await dlg.getByText('Другой напиток').click();
+  await dlg.getByLabel('Название напитка').fill('Тестовый сок');
+  await dlg.getByLabel('Объём').fill('500');
+  await dlg.getByLabel('Учесть КБЖУ').check();
+  for (const [i, n] of [42, 0.5, 0, 10].entries()) await dlg.locator('.grid4 input').nth(i).fill(String(n));
+  const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.profile.waterGoal, 1800);
+  assert.equal(state.meals.length, 1);
+  assert.equal(state.meals[0].kcal, 210);
+  assert.equal(await hydration.locator('.average').textContent(), '750 мл');
+  assert.match(await hydration.locator('.goal-setting').textContent(), /1550/);
+  await p.locator('.meal-row').click();
+  await dlg.locator('#grams').fill('200');
+  await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
+  await open(p);
+  assert.equal(await hydration.locator('.average').textContent(), '450 мл');
+  assert.equal(await p.locator('.ring-kcal').textContent(), '84');
+  await hydration.locator('h2 + button').click();
+  p.once('dialog', (d) => d.accept());
+  await Promise.all([
+    dlg.locator('.item', { hasText: 'Тестовый сок' }).locator('button').click(),
+    response(p, 'sync'),
+  ]);
+  assert.equal(await hydration.locator('.average').textContent(), '250 мл');
+  assert.equal(await p.locator('.ring-kcal').textContent(), '0');
+});
+
+test('weight goal, body measurements and history persist on a second device', async (t) => {
+  const p = await device(t, 114);
+  await open(p);
+  await p.getByText('Статистика', { exact: true }).click();
+  await p.locator('.weight .goal-label').click();
+  await p.locator('.weight input[name=target]').fill('71');
+  await Promise.all([p.getByText('Сохранить цель').click(), response(p, 'sync')]);
+  await p.locator('.weight .link').click();
+  await p.getByLabel('Вес, кг').fill('73');
+  await Promise.all([p.locator('dialog .primary').click(), response(p, 'sync')]);
+  await p.locator('.body-log .link').click();
+  await p.getByLabel('Талия, см').fill('84.5');
+  await p.getByLabel('Бёдра, см').fill('98');
+  const [, saved] = await Promise.all([p.locator('dialog .primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.records.body.length, 2);
+  assert.equal(state.records.goals.length, 1);
+  const b = await device(t, 114);
+  await open(b);
+  await b.getByText('Статистика', { exact: true }).click();
+  assert.equal(await b.locator('.weight progress').getAttribute('value'), '0.5');
+  assert.equal(await b.locator('.body-log .average').textContent(), '84,5 см');
+  await b.getByRole('button', { name: 'Жидкость' }).click();
+  assert.equal(await b.locator('.chart button').count(), 7);
+  assert.equal(await b.locator('.report-row').count(), 7);
+});

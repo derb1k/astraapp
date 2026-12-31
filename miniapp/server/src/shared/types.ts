@@ -5,6 +5,7 @@ export interface FoodItem {
   name: string;
   emoji: string;
   category: string;
+  barcode?: string;
   englishName?: string;
   unit?: 'g' | 'ml';
   /** per 100 g, or 100 ml if specified */
@@ -23,6 +24,7 @@ export interface MealEntry {
   foodId: string; // 'custom' для ручных блюд
   unit?: 'g' | 'ml';
   source?: string;
+  beverage?: boolean;
   per100?: Pick<FoodItem, 'kcal' | 'protein' | 'fat' | 'carbs'>;
   name: string;
   emoji: string;
@@ -45,6 +47,9 @@ export interface UserProfile {
   goal: 'lose' | 'maintain' | 'gain';
   customGoal: number | null;
   setupComplete?: boolean;
+  waterGoal?: number | null;
+  targetWeight?: number | null;
+  startingWeight?: number | null;
   previousWeight?: number;
 }
 
@@ -99,7 +104,22 @@ export interface Measurement {
   at: number;
   kg: number;
 }
+export const bodyParts = ['waist', 'hips', 'chest', 'arm', 'thigh'] as const;
+export type BodyPart = (typeof bodyParts)[number];
+export interface BodyEntry {
+  id: string;
+  date: string;
+  part: BodyPart;
+  cm: number;
+}
+export interface GoalEntry {
+  id: string;
+  kcal: number;
+}
 export interface RecordsData {
+  products: FoodItem[];
+  body: BodyEntry[];
+  goals: GoalEntry[];
   favorites: FoodItem[];
   recipes: Recipe[];
   drinks: Drink[];

@@ -6,13 +6,16 @@
 
 const PREFIX = 'fp:v1';
 const uid = resolveUserId();
-export function currentUid() { return uid; }
+export function currentUid() {
+  return uid;
+}
 
 /**
  * Определить пользователя: сначала Telegram initDataUnsafe,
  * затем dev-id (локальная разработка), иначе anon.
  */
 export function resolveUserId(): string {
+  if (import.meta.env.MODE === 'standalone') return 'standalone';
   try {
     const tg = window.Telegram?.WebApp;
     const tid = tg?.initDataUnsafe?.user?.id;

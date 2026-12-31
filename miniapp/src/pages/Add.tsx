@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { foodById, foodLabel } from '../data/foods';
 import { portionSource, convertValues, type FoodValues, type NutritionMode } from '../lib/nutrition';
 import { todayISO, type FoodItem, type MealType, type MealEntry } from '../lib/types';
-import { useStore } from '../lib/store';
+import { useStore, type DraftMeal } from '../lib/store';
 import { haptic } from '../lib/telegram';
 import { Catalog } from '../components/Catalog';
 import { mealTypes, useLocale } from '../lib/locale';
@@ -26,6 +26,32 @@ function guessMealType(): MealType {
 export default function Add({ target, onClose }: Props) {
   const { t, dateLabel } = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
+  const { addBatch } = useStore();
+  const [batch, setBatch] = useState<DraftMeal[]>([]);
+  const [error, setError] = useState(false);
+  const close = () => {
+    if (
+      !batch.length ||
+      window.confirm(t('Закрыть без сохранения выбранных продуктов?', 'Discard selected foods?'))
+    )
+      onClose();
+  };
+  const finish = (items: DraftMeal[]) => {
+    const xp = addBatch(items);
+    if (xp === null) {
+      setError(true);
+      return false;
+    }
+    onClose(
+      t('Записано', 'Logged') +
+        ' · ' +
+        items.reduce((sum, i) => sum + i.entry.kcal, 0) +
+        ' ' +
+        t('ккал', 'kcal') +
+        (xp ? ' · +' + xp + ' XP' : ''),
+    );
+    return true;
+  };
   const [picked, setPicked] = useState<FoodItem | 'manual' | null>(null);
   const editing = !!target.entry;
   const choosing = !picked && !editing;
@@ -48,28 +74,66 @@ export default function Add({ target, onClose }: Props) {
   return (
     <dialog
       ref={dialog}
-      onCancel={() => onClose()}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault();
-          onClose();
+          close();
         }
       }}
       aria-labelledby="modal-title"
     >
       <div className="line">
         <h2 id="modal-title">{title}</h2>
-        <button className="circle" aria-label={t('Закрыть', 'Close')} onClick={() => onClose()}>
+        <button className="circle" aria-label={t('Закрыть', 'Close')} onClick={close}>
           <Icon name="close" />
         </button>
       </div>
       {target.date !== todayISO() && (
         <p>{dateLabel(new Date(target.date + 'T12:00:00'), { day: 'numeric', month: 'long', year: 'numeric' })}</p>
       )}
+      {batch.length > 0 && (
+        <div className="basket">
+          <b>
+            {t('Выбрано', 'Selected')} · {batch.length}
+          </b>
+          {batch.map(({ entry }, i) => (
+            <div className="actions" key={i}>
+              <span>
+                {entry.name} · {entry.grams} {entry.unit === 'ml' ? t('мл', 'ml') : t('г', 'g')}
+              </span>
+              <button
+                type="button"
+                aria-label={t('Убрать продукт', 'Remove food')}
+                onClick={() => setBatch(batch.filter((_, j) => j !== i))}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+          ))}
+          {choosing && (
+            <button className="primary" onClick={() => finish(batch)}>
+              {t('Записать всё', 'Log all')} · {batch.reduce((a, i) => a + i.entry.kcal, 0)} {t('ккал', 'kcal')}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p role="alert">{t('Не удалось записать продукты', 'Could not save foods')}</p>}
       {choosing ? (
         <Catalog q={q} setQ={setQ} pick={setPicked} />
       ) : (
         <Portion
+          count={batch.length}
+          submitItem={(item, more) => {
+            if (!more) return finish([...batch, item]);
+            setBatch([...batch, item]);
+            setQ('');
+            setPicked(null);
+            return true;
+          }}
           target={target}
           onClose={onClose}
           food={picked === 'manual' ? null : picked}
@@ -80,12 +144,25 @@ export default function Add({ target, onClose }: Props) {
   );
 }
 
-function Portion({ target, onClose, food, back }: Props & { food: FoodItem | null; back: () => void }) {
+function Portion({
+  target,
+  onClose,
+  food,
+  back,
+  submitItem,
+  count,
+}: Props & {
+  submitItem: (item: DraftMeal, more: boolean) => boolean;
+  count: number;
+  food: FoodItem | null;
+  back: () => void;
+}) {
   const { lang, t, unit: gram, kcal, mealLabel, macroLabels, number } = useLocale();
-  const { addMeal, removeMeal, updateMeal, meals } = useStore();
+  const { removeMeal, updateMeal, meals } = useStore();
   const { entry, date } = target;
   const original = entry ?? food;
   const ml = original?.unit === 'ml';
+  const [beverage, setBeverage] = useState(entry ? !!entry.beverage : true);
   const unit = ml ? t('мл', 'ml') : gram;
   const source = entry?.source ?? food?.category;
   const id = entry?.foodId ?? food?.id ?? 'custom';
@@ -96,6 +173,7 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
   const [mode, setMode] = useState<NutritionMode>('100');
   const [units, setUnits] = useState<NutritionMode>('100');
   const [error, setError] = useState('');
+  const [measureOpen, setMeasureOpen] = useState(false);
   const [favorite, setFavorite] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -115,7 +193,14 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
     setUnits(mode);
   };
   const failed = t('Запись не сохранена. Проверь доступ к хранилищу.', 'Not saved. Check storage permissions.');
-  const submit = () => {
+  const submit = (more = false) => {
+    if (measureOpen)
+      return setError(
+        t(
+          'Примени меру или нажми на неё ещё раз, чтобы вернуться к обычной порции.',
+          'Apply the measure or tap it again to return to the original portion.',
+        ),
+      );
     if (!name.trim() || !validWeight)
       return setError(t('Укажи название и вес порции.', 'Enter a name and a valid portion weight.'));
     if (Object.values(totals).some((n) => !Number.isFinite(n) || n < 0 || n > 100000))
@@ -133,6 +218,7 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
       foodId: manual ? 'custom' : id,
       source: manual ? undefined : source,
       unit: original?.unit,
+      beverage: ml ? beverage : undefined,
       name: name.trim(),
       emoji: original?.emoji ?? '🍽️',
       grams: weight,
@@ -161,9 +247,7 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
               },
             }
           : undefined;
-      const xp = addMeal(values, custom);
-      if (xp === null) return setError(failed);
-      onClose(t('Записано', 'Logged') + ' · ' + totals.kcal + ' ' + kcal + (xp ? ' · +' + xp + ' XP' : ''));
+      if (!submitItem({ entry: values, extra: custom ? [custom] : [] }, more)) return setError(failed);
     }
     haptic('success');
   };
@@ -297,6 +381,21 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
           </button>
         ))}
       </div>
+      {ml && (
+        <label className="save-favorite">
+          <input type="checkbox" checked={beverage} onChange={(e) => setBeverage(e.target.checked)} />
+          {t('Учитывать в напитках', 'Count as a drink')}
+        </label>
+      )}
+      <Measures
+        ml={ml}
+        unit={unit}
+        open={(value) => {
+          setMeasureOpen(value);
+          setError('');
+        }}
+        apply={(value) => setGrams(String(value))}
+      />
       <details open={manual}>
         <summary>{t('Изменить КБЖУ', 'Edit nutrition')}</summary>
         <label className="field">
@@ -347,8 +446,17 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
       )}
       <button type="submit" className="primary">
         <Icon name="check" />
-        {entry ? t('Сохранить', 'Save') : t('Записать в дневник', 'Add to diary')}
+        {entry
+          ? t('Сохранить', 'Save')
+          : count
+            ? t('Записать всё', 'Log all') + ' · ' + (count + 1)
+            : t('Записать в дневник', 'Add to diary')}
       </button>
+      {!entry && (
+        <button type="button" className="secondary more-food" onClick={() => submit(true)}>
+          + {t('Ещё продукт', 'Add another food')}
+        </button>
+      )}
       {entry ? (
         <button type="button" className="secondary remove" onClick={() => setConfirmDelete(true)}>
           {t('Удалить запись', 'Delete entry')}
@@ -359,5 +467,85 @@ function Portion({ target, onClose, food, back }: Props & { food: FoodItem | nul
         </button>
       )}
     </form>
+  );
+}
+
+function Measures({
+  ml,
+  unit,
+  apply,
+  open,
+}: {
+  open: (active: boolean) => void;
+  ml: boolean;
+  unit: string;
+  apply: (value: number) => void;
+}) {
+  const { t, number } = useLocale();
+  const [mode, setMode] = useState(-1);
+  const [count, setCount] = useState('1');
+  const [size, setSize] = useState('');
+  const total = Math.round(Number(count) * Number(size) * 100) / 100;
+  return (
+    <>
+      <div className="chips measure">
+        {[t('Штуки', 'Pieces'), t('Ст. ложки', 'Tbsp'), t('Стаканы', 'Glasses')].map((s, i) => (
+          <button
+            type="button"
+            key={s}
+            className="chip"
+            aria-pressed={mode === i}
+            onClick={() => {
+              open(mode !== i);
+              setMode(mode === i ? -1 : i);
+              setSize(ml && i ? String(i === 1 ? 15 : 250) : '');
+            }}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      {mode >= 0 && (
+        <div className="basket">
+          <div className="field-row">
+            <label className="field">
+              {t('Количество', 'Count')}
+              <input
+                type="number"
+                step="any"
+                inputMode="decimal"
+                value={count}
+                onChange={(e) => setCount(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              {t('Одна мера, ', 'Per unit, ') + unit}
+              <input
+                type="number"
+                step="any"
+                inputMode="decimal"
+                value={size}
+                onChange={(e) => setSize(e.target.value)}
+              />
+            </label>
+          </div>
+          <small>
+            {t('Укажи размер одной меры для этого продукта.', 'Enter the size of one unit of this food.')}
+          </small>
+          <button
+            type="button"
+            className="link"
+            disabled={!(+size > 0 && +count > 0 && total > 0 && total <= 100000)}
+            onClick={() => {
+              apply(total);
+              open(false);
+              setMode(-1);
+            }}
+          >
+            {t('Применить', 'Apply')} · {number(total)} {unit}
+          </button>
+        </div>
+      )}
+    </>
   );
 }

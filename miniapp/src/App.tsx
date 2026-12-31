@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { Onboarding } from './components/Onboarding';
 import { useEffect, useSyncExternalStore, useState } from 'react';
 import Home from './pages/Home';
@@ -10,7 +11,7 @@ import Profile from './pages/Profile';
 import { Icon } from './components/Icon';
 import { useTheme } from './lib/theme';
 import { getSyncStatus, onSyncStatus } from './lib/api';
-import { retryPush } from './lib/store';
+import { retryPush, UNDO_EVENT } from './lib/store';
 import { todayISO } from './lib/types';
 import { LanguageContext, languageKey, loadLanguage, useLocale, type Language } from './lib/locale';
 
@@ -40,6 +41,38 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
   const [tab, setTab] = useState<Tab>('home');
   const [editor, setEditor] = useState<AddTarget | null>(null);
   const [toast, setToast] = useState('');
+  const [undo, setUndo] = useState<null | (() => boolean)>(null);
+  useEffect(() => {
+    let timer = 0;
+    function receive(event: Event) {
+      setUndo(() => (event as CustomEvent).detail);
+      clearTimeout(timer);
+      timer = window.setTimeout(() => setUndo(null), 9000);
+    }
+    window.addEventListener(UNDO_EVENT, receive);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(UNDO_EVENT, receive);
+    };
+  }, []);
+  const [overlay, setOverlay] = useState<HTMLDialogElement | null>(null);
+  useEffect(() => {
+    // Modal dialogs make the surrounding page inert. Keep undo reachable after deleting a saved food.
+    if (!undo) {
+      setOverlay(null);
+      return;
+    }
+    const track = () => setOverlay(document.querySelector<HTMLDialogElement>('dialog[open]'));
+    track();
+    const observer = new MutationObserver(track);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    });
+    return () => observer.disconnect();
+  }, [undo]);
   const [today, setToday] = useState(() => todayISO());
   const { t, dateLabel } = useLocale();
   const titles = {
@@ -131,9 +164,28 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
         {tab === 'pets' && <Pets />}
         {tab === 'profile' && <Profile theme={theme} setTheme={setTheme} onLanguage={onLanguage} />}
       </main>
-      <div role="status" id="toast" className={toast ? 'show' : ''}>
-        {toast}
-      </div>
+      {createPortal(
+        <div role="status" id="toast" className={undo || toast ? 'show' : ''}>
+          {undo ? (
+            <>
+              {t('Удалено', 'Removed')}{' '}
+              <button
+                onClick={() => {
+                  setToast(
+                    undo() ? t('Восстановлено', 'Restored') : t('Не удалось восстановить', 'Restore failed'),
+                  );
+                  setUndo(null);
+                }}
+              >
+                {t('Отменить', 'Undo')}
+              </button>
+            </>
+          ) : (
+            toast
+          )}
+        </div>,
+        overlay ?? document.body,
+      )}
       {editor && (
         <Add
           target={editor}
@@ -150,6 +202,14 @@ function Shell({ onLanguage }: { onLanguage: (l: Language) => void }) {
 function SyncBadge() {
   const st = useSyncExternalStore(onSyncStatus, getSyncStatus);
   const { t } = useLocale();
+  if (import.meta.env.MODE === 'standalone')
+    return (
+      <p className="preview-label">
+        {st === 'temporary'
+          ? t('Тестовая версия · записи исчезнут при перезагрузке', 'Demo · entries will be lost on reload')
+          : t('Тестовая версия · данные только в этом браузере', 'Demo · saved only in this browser')}
+      </p>
+    );
   if (st === 'storage-error')
     return (
       <div className="sync" role="alert">

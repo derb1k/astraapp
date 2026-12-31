@@ -1,17 +1,21 @@
 import { validRecords, type RecordChange } from '../../server/src/shared/records';
 import { useSyncExternalStore } from 'react';
-import { todayISO, type MealEntry, type PetState, type UserProfile } from './types';
+import { dailyNorm, todayISO, type MealEntry, type PetState, type UserProfile } from './types';
 import { isSpeciesUnlocked, levelFromXp } from './petlogic';
 import { DAILY_PETS } from '../../server/src/shared/progress';
 import { currentUid, storageKey } from './storage';
 import { setStatus } from './api';
 import { materialize, type Change, type Journal } from './sync-types';
+import { sampleDiary } from './sample';
 import { syncJournal } from './sync';
 
 export const FEED_EVENT = 'fp-feed';
 const key = storageKey('journal');
 const listeners = new Set<() => void>();
 let storageError = false;
+// A local HTML preview may have an opaque origin without browser storage.
+// Keep that mode separate from real accounts and never overwrite an unreadable journal.
+let temporaryPreview = false;
 
 function readOld<T>(name: string, fallback: T): T {
   const raw = localStorage.getItem(name);
@@ -55,18 +59,26 @@ try {
   view = materialize(saved);
   journal = saved;
 } catch {
-  storageError = true;
-  setStatus('storage-error');
+  if (import.meta.env.MODE === 'standalone') temporaryPreview = true;
+  else {
+    storageError = true;
+    setStatus('storage-error');
+  }
 }
 
 function commit(next: Journal) {
   const updated = materialize(next);
   try {
-    localStorage.setItem(key, JSON.stringify(next));
+    if (!temporaryPreview) localStorage.setItem(key, JSON.stringify(next));
   } catch {
-    storageError = true;
-    setStatus('storage-error');
-    throw new Error('Local storage unavailable');
+    if (import.meta.env.MODE === 'standalone') {
+      temporaryPreview = true;
+      setStatus('temporary');
+    } else {
+      storageError = true;
+      setStatus('storage-error');
+      throw new Error('Local storage unavailable');
+    }
   }
   journal = next;
   view = updated;
@@ -105,6 +117,10 @@ export async function retryPush() {
 }
 
 export function startSync() {
+  if (import.meta.env.MODE === 'standalone') {
+    setStatus(temporaryPreview ? 'temporary' : 'synced');
+    return;
+  }
   window.addEventListener('online', retryPush);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void retryPush();
@@ -116,9 +132,23 @@ function edit(...changes: Change[]) {
   if (storageError) return false;
   try {
     const next = { ...journal, pending: [...journal.pending, ...changes] };
-    if (changes.some((c) => 'collection' in c)) {
-      const snapshot = materialize(next);
-      if (!validRecords(snapshot.records) || new Blob([JSON.stringify(snapshot)]).size > 3900000) return false;
+    let snapshot = materialize(next);
+    if (
+      changes.some((c) => 'profile' in c || ('collection' in c && c.collection === 'weights')) &&
+      (!snapshot.records.goals.length || dailyNorm(view.profile) !== dailyNorm(snapshot.profile))
+    ) {
+      next.pending.push({ goalDate: todayISO() });
+      snapshot = materialize(next);
+    }
+    if (
+      snapshot.meals.length > 5000 ||
+      !validRecords(snapshot.records) ||
+      new Blob([JSON.stringify(snapshot)]).size > 3900000
+    )
+      return false;
+    if (import.meta.env.MODE === 'standalone') {
+      commit({ base: snapshot, pending: [] });
+      return true;
     }
     commit(next);
   } catch {
@@ -131,6 +161,7 @@ function edit(...changes: Change[]) {
 const legacyOwner = 'fp_legacy_owner';
 export function hasLegacyMeals() {
   return (
+    import.meta.env.MODE !== 'standalone' &&
     !storageError &&
     currentUid() !== 'anon' &&
     !!localStorage.getItem('fp_meals') &&
@@ -164,18 +195,42 @@ function subscribe(fn: () => void) {
   };
 }
 
+export type DraftMeal = { entry: Omit<MealEntry, 'id'>; extra?: RecordChange[] };
+export const UNDO_EVENT = 'fp-undo';
+function offerUndo(restore: Change[]) {
+  window.dispatchEvent(new CustomEvent(UNDO_EVENT, { detail: () => edit(...restore) }));
+}
+
 export function useStore() {
   const { meals, profile, pet, records } = useSyncExternalStore(subscribe, () => view);
-  const addMeal = (entry: Omit<MealEntry, 'id'>, favorite?: RecordChange) => {
+  const addBatch = (items: DraftMeal[], extras: RecordChange[] = []) => {
     const before = view.pet.xp;
-    const add = { ...entry, id: crypto.randomUUID() };
-    if (!edit({ add }, ...(favorite ? [favorite] : []))) return null;
-    window.dispatchEvent(new CustomEvent(FEED_EVENT, { detail: { kcal: entry.kcal } }));
+    const added = items.map(({ entry }) => ({ add: { ...entry, id: crypto.randomUUID() } }));
+    if (!edit(...added, ...items.flatMap((i) => i.extra ?? []), ...extras)) return null;
+    if (items.length)
+      window.dispatchEvent(
+        new CustomEvent(FEED_EVENT, { detail: { kcal: items.reduce((sum, i) => sum + i.entry.kcal, 0) } }),
+      );
     return view.pet.xp - before;
   };
-  const removeMeal = (id: string) => edit({ remove: id });
+  const removeMeal = (id: string) => {
+    const add = view.meals.find((m) => m.id === id);
+    if (!add || !edit({ remove: id })) return false;
+    offerUndo([{ add }]);
+    return true;
+  };
   const updateMeal = (update: MealEntry) => view.meals.some((m) => m.id === update.id) && edit({ update });
-  const record = (...changes: RecordChange[]) => edit(...changes);
+  const record = (...changes: RecordChange[]) => {
+    const restore: RecordChange[] = [];
+    for (const { collection, value } of changes) {
+      if (typeof value !== 'string') continue;
+      const saved = view.records[collection].find((i) => i.id === value);
+      if (saved) restore.push({ collection, value: saved } as RecordChange);
+    }
+    if (!edit(...changes)) return false;
+    if (restore.length) offerUndo(restore);
+    return true;
+  };
   const measure = (kg: number, date = todayISO()): RecordChange => ({
     collection: 'weights',
     value: { id: crypto.randomUUID(), kg, date, at: Date.now() },
@@ -213,7 +268,8 @@ export function useStore() {
     meals,
     profile,
     pet,
-    addMeal,
+    addBatch,
+    loadSample: () => import.meta.env.MODE === 'standalone' && !journal.base && edit(...sampleDiary()),
     updateMeal,
     removeMeal,
     setProfile,

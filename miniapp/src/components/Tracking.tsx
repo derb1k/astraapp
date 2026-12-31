@@ -2,6 +2,11 @@ import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { useLocale } from '../lib/locale';
 import { useStore } from '../lib/store';
 import { todayISO, type Measurement } from '../lib/types';
+import { allDrinks } from '../lib/summary';
+import { convertValues } from '../lib/nutrition';
+import { mealTypes } from '../lib/locale';
+import type { MealType } from '../lib/types';
+import { GoalSettings } from './GoalSettings';
 import { Icon } from './Icon';
 
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
@@ -26,30 +31,63 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
 }
 
 export function Drinks({ date }: { date: string }) {
-  const { records, record } = useStore();
-  const { t, dateLabel, number } = useLocale();
+  const { records, record, meals, addBatch, removeMeal } = useStore();
+  const { t, dateLabel, number, macroLabels, mealLabel } = useLocale();
   const [show, setShow] = useState(false);
   const [water, setWater] = useState(true);
   const [name, setName] = useState('');
   const [ml, setMl] = useState('250');
   const [error, setError] = useState(false);
-  const items = records.drinks.filter((d) => d.date === date);
+  const [badLabel, setBadLabel] = useState(false);
+  const [nutrition, setNutrition] = useState(false);
+  const items = allDrinks(meals, records).filter((d) => d.date === date);
   const total = items.reduce((sum, d) => sum + d.ml, 0);
   const plain = items.filter((d) => d.water).reduce((sum, d) => sum + d.ml, 0);
   const mlLabel = t('мл', 'ml');
   const title = t('Напитки', 'Drinks');
   const failure = t('Не удалось сохранить. Проверь место на устройстве.', 'Could not save. Check device storage.');
-  const add = (water: boolean, amount: number) => {
-    const ok = record({
-      collection: 'drinks',
-      value: { id: crypto.randomUUID(), date, name: water ? 'water' : name.trim(), ml: amount, water },
-    });
+  const add = (water: boolean, amount: number, data?: FormData) => {
+    setBadLabel(false);
+    let ok: boolean;
+    if (!water && nutrition && data) {
+      const per100 = {
+        kcal: Number(data.get('kcal')),
+        protein: Number(data.get('protein')),
+        fat: Number(data.get('fat')),
+        carbs: Number(data.get('carbs')),
+      };
+      const totals = convertValues(per100, amount, '100', 'portion');
+      if (per100.protein + per100.fat + per100.carbs > 103) return setBadLabel(true);
+      ok =
+        addBatch([
+          {
+            entry: {
+              ...totals,
+              per100,
+              unit: 'ml',
+              beverage: true,
+              emoji: '🥤',
+              grams: amount,
+              foodId: 'custom',
+              name: name.trim(),
+              date,
+              time: new Date().toTimeString().slice(0, 5),
+              mealType: data.get('type') as MealType,
+            },
+          },
+        ]) !== null;
+    } else
+      ok = record({
+        collection: 'drinks',
+        value: { id: crypto.randomUUID(), date, name: water ? 'water' : name.trim(), ml: amount, water },
+      });
     setError(!ok);
     if (ok) {
       setShow(false);
       setMl('250');
       setName('');
       setWater(true);
+      setNutrition(false);
     }
   };
   return (
@@ -73,6 +111,7 @@ export function Drinks({ date }: { date: string }) {
           + 250 {mlLabel} {t('воды', 'water')}
         </button>
       </div>
+      <GoalSettings type="water" current={plain} />
       {error && !show && <p role="alert">{failure}</p>}
       {items.length > 0 && (
         <button className="link" onClick={() => setShow(true)}>
@@ -99,7 +138,7 @@ export function Drinks({ date }: { date: string }) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              add(water, Number(ml));
+              add(water, Number(ml), new FormData(e.currentTarget));
             }}
           >
             {!water && (
@@ -139,12 +178,56 @@ export function Drinks({ date }: { date: string }) {
                 </button>
               ))}
             </div>
+            {!water && (
+              <>
+                <label className="save-favorite">
+                  <input type="checkbox" checked={nutrition} onChange={(e) => setNutrition(e.target.checked)} />
+                  {t('Учесть КБЖУ в дневнике', 'Include nutrition in diary')}
+                </label>
+                {nutrition && (
+                  <>
+                    <small>
+                      {t('С этикетки на 100 мл, включая нули', 'From the label per 100 ml, including zeros')}
+                    </small>
+                    <div className="grid4">
+                      {Object.entries({ kcal: t('Калории', 'Calories'), ...macroLabels }).map(([key, title]) => (
+                        <label className="field" key={key}>
+                          {title}
+                          <input
+                            type="number"
+                            step="any"
+                            min={0}
+                            max={key === 'kcal' ? 950 : 103}
+                            inputMode="decimal"
+                            name={key}
+                            required
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    <label className="field">
+                      {t('Приём пищи', 'Meal')}
+                      <select name="type" defaultValue="snack">
+                        {mealTypes.map((k) => (
+                          <option key={k} value={k}>
+                            {mealLabel(k)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+              </>
+            )}
             <p>
               {t(
-                'Все напитки входят в общий объём. Для учёта калорий добавь напиток в дневник питания отдельно.',
-                'All drinks count toward total fluid. Log drinks separately in the food diary for calories.',
+                'В общий объём входят все напитки. Цель по воде считается отдельно.',
+                'All drinks count toward total fluid. Your water goal counts plain water only.',
               )}
             </p>
+            {badLabel && !water && nutrition && (
+              <p role="alert">{t('Сверь БЖУ на 100 мл с этикеткой.', 'Check macros per 100 ml on the label.')}</p>
+            )}
             {error && <p role="alert">{failure}</p>}
             <button className="primary" disabled={!water && !name.trim()}>
               {t('Записать напиток', 'Log drink')}
@@ -152,7 +235,10 @@ export function Drinks({ date }: { date: string }) {
           </form>
           {items.map((d) => (
             <div className="item" key={d.id}>
-              <span>{d.water ? t('Вода', 'Water') : d.name}</span>
+              <span>
+                {d.water ? t('Вода', 'Water') : d.name}
+                {d.linked && <small> · {t('в дневнике', 'in diary')}</small>}
+              </span>
               <strong>
                 {d.ml} {mlLabel}
               </strong>
@@ -160,8 +246,17 @@ export function Drinks({ date }: { date: string }) {
                 className="circle"
                 aria-label={t('Удалить напиток', 'Delete drink')}
                 onClick={() => {
-                  if (window.confirm(t('Удалить напиток?', 'Delete drink?')))
-                    setError(!record({ collection: 'drinks', value: d.id }));
+                  if (
+                    window.confirm(
+                      d.linked
+                        ? t('Удалить напиток и его КБЖУ из дневника?', 'Remove drink and nutrition from diary?')
+                        : t('Удалить напиток?', 'Delete drink?'),
+                    )
+                  ) {
+                    const ok = d.linked ? removeMeal(d.id) : record({ collection: 'drinks', value: d.id });
+                    setError(!ok);
+                    if (ok) setShow(false);
+                  }
                 }}
               >
                 <Icon name="close" size={16} />
@@ -253,6 +348,7 @@ export function Weight({ today }: { today: string }) {
       <div className="average">
         {number(profile.weight)} {unit}
       </div>
+      <GoalSettings type="weight" current={profile.weight} />
       {points.length ? (
         <WeightGraph points={points} />
       ) : (

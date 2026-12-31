@@ -7,7 +7,9 @@
     "dev": "vite",
     "test": "vitest run --dir tests",
     "test:browser": "node --test tests/browser.mjs",
+    "test:standalone": "npm run standalone && node --test tests/standalone.mjs",
     "build": "tsc -b && vite build",
+    "standalone": "npm run build:api --prefix server && node standalone.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

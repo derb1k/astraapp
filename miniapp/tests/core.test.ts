@@ -1,3 +1,4 @@
+import {average,dailySeries,normOn} from '../src/lib/summary';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { convertValues, portionSource } from '../src/lib/nutrition';
 import { searchFoods } from '../src/data/foods';
@@ -176,5 +177,45 @@ describe('personal history', () => {
     expect(migrated.profile.previousWeight).toBe(72);
     expect(migrated.records.weights).toHaveLength(1);
     expect(materialize({ base: defaults, pending }).profile.previousWeight).toBeUndefined();
+  });
+});
+
+describe('calendar summaries', () => {
+  it('compares only recorded days and counts each beverage once including a real zero', () => {
+    const { records } = materialize({
+      base: defaults,
+      pending: [
+        { collection: 'drinks', value: { id: 'w', date: '2024-02-29', ml: 250, water: true, name: 'water' } },
+        { collection: 'drinks', value: { id: 'c', date: '2024-03-01', ml: 1500, water: false, name: 'cola' } },
+      ],
+    });
+    const days = dailySeries(
+      '2024-03-01',
+      3,
+      [{ ...meal, date: '2024-02-29', unit: 'ml', beverage: true, grams: 350, kcal: 0 }],
+      records,
+    );
+    expect(days.map((d) => d.key)).toEqual(['2024-02-28', '2024-02-29', '2024-03-01']);
+    expect(average(days, 'fluid')).toBe(1050);
+    expect(average(days, 'water')).toBe(125);
+    expect(average(days, 'kcal')).toBe(0);
+    expect(average(days.slice(0, 1), 'kcal')).toBeNull();
+  });
+  it('keeps the last daily target across offline changes on different dates', () => {
+    const { records } = materialize({
+      base: defaults,
+      pending: [
+        { profile: { customGoal: 2100 } },
+        { goalDate: '2025-12-30' },
+        { profile: { customGoal: 2200 } },
+        { goalDate: '2025-12-30' },
+        { profile: { customGoal: 2300 } },
+        { goalDate: '2026-01-01' },
+      ],
+    });
+    expect(records.goals).toHaveLength(2);
+    expect(normOn('2025-12-29', records)).toBeUndefined();
+    expect(normOn('2025-12-31', records)).toBe(2200);
+    expect(normOn('2026-01-03', records)).toBe(2300);
   });
 });

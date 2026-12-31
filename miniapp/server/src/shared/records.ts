@@ -1,12 +1,22 @@
+import { validBarcode } from './barcode.js';
+import { bodyParts, type BodyEntry, type GoalEntry } from './types.js';
 import type { RecordsData, FoodItem, Recipe, Measurement, Drink } from './types.js';
-export const emptyRecords = (): RecordsData => ({ favorites: [], recipes: [], drinks: [], weights: [] });
+export const emptyRecords = (): RecordsData => ({
+  products: [],
+  body: [],
+  goals: [],
+  favorites: [],
+  recipes: [],
+  drinks: [],
+  weights: [],
+});
 export type RecordChange = {
   [K in keyof RecordsData]: { collection: K; value: RecordsData[K][number] | string };
 }[keyof RecordsData];
 
 export function applyRecord(data: RecordsData, change: RecordChange) {
   const { collection, value } = change;
-  const items: (FoodItem | Recipe | Measurement | Drink)[] = data[collection];
+  const items: (FoodItem | Recipe | Measurement | Drink | BodyEntry | GoalEntry)[] = data[collection];
   const index = items.findIndex((i) => i.id === (typeof value === 'string' ? value : value.id));
   if (typeof value === 'string') {
     if (index >= 0) items.splice(index, 1);
@@ -44,6 +54,7 @@ export function validFood(f: FoodItem) {
     text(f.name, 300) &&
     text(f.emoji, 32) &&
     text(f.category) &&
+    (f.barcode === undefined || (typeof f.barcode === 'string' && validBarcode(f.barcode))) &&
     (f.englishName === undefined || text(f.englishName, 300)) &&
     (f.unit === undefined || f.unit === 'ml' || f.unit === 'g') &&
     range(f.defaultPortion, 100000, 0.01) &&
@@ -67,17 +78,26 @@ export function validRecipe(r: Recipe) {
 }
 export function validRecords(r: RecordsData) {
   if (!r || typeof r !== 'object') return false;
-  for (const k of ['weights', 'favorites', 'drinks', 'recipes'] as const) {
-    const list = r[k];
+  // Earlier snapshots omit the new collections.
+  const { products = [], body = [], goals = [] } = r;
+  const data = { ...r, products, body, goals };
+  for (const k of ['body', 'goals', 'products', 'weights', 'favorites', 'drinks', 'recipes'] as const) {
+    const list = data[k];
     if (
       !Array.isArray(list) ||
-      list.length > { favorites: 500, weights: 10000, drinks: 15000, recipes: 200 }[k] ||
+      list.length >
+        { body: 15000, goals: 10000, products: 1000, favorites: 500, weights: 10000, drinks: 15000, recipes: 200 }[
+          k
+        ] ||
       list.some((i) => !i || !text(i.id)) ||
       new Set(list.map((i) => i.id)).size !== list.length
     )
       return false;
   }
   return (
+    body.every((b) => date(b.date) && bodyParts.includes(b.part) && range(b.cm, 400, 0.1)) &&
+    goals.every((g) => date(g.id) && Number.isInteger(g.kcal) && range(g.kcal, 20000, 1)) &&
+    products.every((f) => validFood(f) && f.category === 'custom' && f.id.startsWith('custom-')) &&
     r.weights.every((w) => date(w.date) && range(w.kg, 350, 25) && Number.isSafeInteger(w.at) && w.at >= 0) &&
     r.drinks.every(
       (d) =>

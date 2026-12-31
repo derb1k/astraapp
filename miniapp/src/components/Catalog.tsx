@@ -8,6 +8,7 @@ import { recipeFood, validRecipe } from '../../server/src/shared/records';
 import type { FoodItem, Recipe, Ingredient } from '../lib/types';
 import { Icon } from './Icon';
 import { Dish } from './Meals';
+import { PersonalFood } from './PersonalFood';
 import { Scanner } from './Scanner';
 
 function useSearch(query: string) {
@@ -24,7 +25,7 @@ function useSearch(query: string) {
       setStatus('invalid');
       return;
     }
-    if (q.length < 2) return;
+    if (q.length < 2 || import.meta.env.MODE === 'standalone') return;
     const ctrl = new AbortController();
     const { signal } = ctrl;
     setStatus('loading');
@@ -120,19 +121,47 @@ function Search({
   const [tab, setTab] = useState(initialTab);
   const [scan, setScan] = useState(false);
   const [error, setError] = useState(false);
-  const { items, status } = useSearch(tab === 0 ? q : '');
+  const mine = records.products.some((f) => f.barcode === q.replace(/[\s-]/g, ''));
+  const { items, status } = useSearch(tab === 0 && !mine ? q : '');
+  const [personal, setPersonal] = useState<FoodItem | 'new' | null>(null);
+  const code = q.replace(/[\s-]/g, '');
+  const products = records.products;
+  const local = products.filter(
+    (f) => f.name.toLowerCase().includes(q.trim().toLowerCase()) || f.barcode === code,
+  );
+  if (personal)
+    return (
+      <PersonalFood
+        initial={personal === 'new' ? undefined : personal}
+        code={validBarcode(code) ? code : ''}
+        close={() => {
+          setPersonal(null);
+          setQ('');
+          setTab(3);
+          setScan(false);
+        }}
+      />
+    );
   const recipes = records.recipes.map(recipeFood);
   const recentIds = [...new Set([...meals].reverse().map((m) => m.foodId))];
   const recent = recentIds
-    .map((id) => foodById.get(id) ?? records.favorites.find((f) => f.id === id))
+    .map(
+      (id) => foodById.get(id) ?? products.find((f) => f.id === id) ?? records.favorites.find((f) => f.id === id),
+    )
     .filter((f): f is FoodItem => !!f)
     .slice(0, 4);
   const list =
     tab === 0
-      ? items
+      ? mine
+        ? local
+        : q
+          ? [...local, ...items]
+          : items
       : tab === 1
         ? records.favorites.map((f) => recipes.find((r) => r.id === f.id) ?? f)
-        : recipes;
+        : tab === 3
+          ? local
+          : recipes;
   const statusLabel: Record<string, string> = {
     invalid: t('Проверь цифры и контрольную сумму штрихкода.', 'Check barcode digits and checksum.'),
     incomplete: t(
@@ -171,6 +200,11 @@ function Search({
             </small>
           </span>
         </button>
+        {tab === 3 && (
+          <button type="button" aria-label={t('Изменить продукт', 'Edit food')} onClick={() => setPersonal(f)}>
+            <Icon name="edit" size={18} />
+          </button>
+        )}
         {recipe && edit && (
           <button type="button" aria-label={t('Изменить рецепт', 'Edit recipe')} onClick={() => edit(recipe)}>
             <Icon name="edit" size={18} />
@@ -191,14 +225,32 @@ function Search({
   return (
     <>
       <div className="choices library">
-        {[t('Поиск', 'Search'), t('Избранное', 'Favorites'), ...(edit ? [t('Рецепты', 'Recipes')] : [])].map(
-          (title, i) => (
-            <button type="button" key={i} className="chip" aria-pressed={tab === i} onClick={() => changeTab(i)}>
-              {title}
-            </button>
-          ),
-        )}
+        {[
+          t('Поиск', 'Search'),
+          t('Избранное', 'Favorites'),
+          ...(edit ? [t('Рецепты', 'Recipes'), t('Мои', 'My foods')] : []),
+        ].map((title, i) => (
+          <button type="button" key={i} className="chip" aria-pressed={tab === i} onClick={() => changeTab(i)}>
+            {title}
+          </button>
+        ))}
       </div>
+      {tab === 3 && (
+        <>
+          <label className="searchbox">
+            <Icon name="search" size={18} />
+            <input
+              type="search"
+              value={q}
+              placeholder={t('Мои продукты', 'My foods')}
+              onChange={(e) => setQ(e.target.value)}
+            />
+          </label>
+          <button className="link" onClick={() => setPersonal('new')}>
+            + {t('Создать продукт', 'Create food')}
+          </button>
+        </>
+      )}
       {tab === 0 && (
         <>
           <div className="lookup">
@@ -238,6 +290,11 @@ function Search({
               }}
             />
           )}
+          {edit && validBarcode(code) && !local.some((f) => f.barcode === code) && (
+            <button className="link" onClick={() => setPersonal('new')}>
+              + {t('Сохранить продукт с этим кодом', 'Save food with this barcode')}
+            </button>
+          )}
           {manual && (
             <button className="link" onClick={manual}>
               <Icon name="edit" size={18} />
@@ -264,11 +321,13 @@ function Search({
       {list.filter((f) => tab !== 0 || q || !recent.some((r) => r.id === f.id)).map(row)}
       {!list.length && (!status || tab !== 0) && (
         <p>
-          {tab === 1
-            ? t('Нажми на сердечко рядом с продуктом.', 'Tap a heart next to a food.')
-            : tab === 2
-              ? t('Сохрани ингредиенты и вес готового блюда.', 'Save ingredients and cooked weight.')
-              : t('Нет совпадений. Попробуй другое название.', 'No results. Try a different name.')}
+          {tab === 3
+            ? t('Здесь будут продукты с твоими данными.', 'Save your own label values here.')
+            : tab === 1
+              ? t('Нажми на сердечко рядом с продуктом.', 'Tap a heart next to a food.')
+              : tab === 2
+                ? t('Сохрани ингредиенты и вес готового блюда.', 'Save ingredients and cooked weight.')
+                : t('Нет совпадений. Попробуй другое название.', 'No results. Try a different name.')}
         </p>
       )}
     </>

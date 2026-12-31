@@ -1685,3 +1685,206 @@ dialog .item span {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+
+/* Diary shortcuts and progress */
+#toast.show button {
+  pointer-events: auto;
+  color: #87f4ce;
+  font-size: 14px;
+  min-height: 36px;
+  margin-left: 10px;
+}
+#toast:has(button) {
+  top: auto;
+  bottom: calc(100px + env(safe-area-inset-bottom));
+  white-space: nowrap;
+  padding: 6px 20px;
+}
+.actions,
+.goal-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+}
+.actions > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.actions > b,
+.actions > button {
+  flex-shrink: 0;
+}
+.basket,
+.week-hero {
+  background: var(--track);
+  border-radius: 20px;
+  padding: 14px;
+  margin: 12px 0;
+}
+.basket .field {
+  margin-top: 0;
+}
+.basket .primary {
+  margin: 8px 0 0;
+}
+.basket .link,
+.copy-food {
+  width: 100%;
+}
+.more-food {
+  background: var(--active);
+  border-radius: 16px;
+  margin-top: 8px;
+}
+.measure {
+  justify-content: center;
+}
+.library .chip {
+  padding: 0 4px;
+  font-size: 12px;
+}
+.goal-setting {
+  margin: 10px 0;
+}
+.body-log .item {
+  min-height: 54px;
+  padding: 4px 0;
+}
+.goal-label {
+  width: 100%;
+  font-size: 13px;
+  color: var(--accent);
+  border-top: 1px solid var(--line);
+}
+.goal-setting progress {
+  appearance: none;
+  height: 7px;
+  width: 100%;
+  border: 0;
+  display: block;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--track);
+  accent-color: var(--mint);
+}
+.goal-setting progress::-webkit-progress-bar {
+  background: var(--track);
+}
+.goal-setting progress::-webkit-progress-value {
+  background: var(--mint);
+  border-radius: 6px;
+}
+.hydration progress::-webkit-progress-value {
+  background: #4b9af6;
+}
+.goal-setting .chip {
+  border-radius: 15px;
+  background: var(--active);
+  padding: 0 12px;
+  color: var(--accent);
+}
+.trends .line strong {
+  color: var(--accent);
+}
+.trends .choices {
+  margin: 14px 0;
+}
+.trends details {
+  margin-top: 12px;
+}
+.chart .goal-line {
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.chart.aqua i {
+  background: #419cf1;
+}
+.metric {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.metric .chip {
+  padding: 0 2px;
+  min-height: 36px;
+}
+.week-hero {
+  background: linear-gradient(115deg, var(--active), var(--track));
+  padding: 20px;
+}
+.week-hero strong {
+  display: block;
+  font-size: 21px;
+  margin-bottom: 5px;
+}
+.dots {
+  display: flex;
+  gap: 5px;
+  margin: 18px 0;
+}
+.dots > div {
+  display: grid;
+  gap: 5px;
+  flex: 0 1 14.28%;
+  justify-items: center;
+  font-size: 12px;
+}
+.dots .future {
+  opacity: 0.4;
+}
+.dots span {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--flat);
+}
+.dots .marked {
+  background: #02775d;
+  color: white;
+}
+.report-row {
+  display: grid;
+  grid-template-columns: 1fr 1.1fr 1fr;
+  gap: 5px;
+  align-items: center;
+  font-size: 14px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.report-row > *:not(:first-child) {
+  text-align: right;
+}
+.report-row span:last-child {
+  color: var(--muted);
+}
+@media (max-width: 390px) {
+  .library .chip {
+    font-size: 11px;
+    padding: 0 1px;
+  }
+  .week-hero {
+    padding: 14px;
+  }
+  .dots span {
+    width: 24px;
+    height: 24px;
+  }
+  .report-row {
+    font-size: 12px;
+  }
+  .metric .chip {
+    font-size: 12px;
+  }
+}
+
+.preview-label {
+  font-size: 12px;
+  margin: 12px auto;
+  text-align: center;
+  color: var(--muted);
+}
