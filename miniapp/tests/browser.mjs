@@ -387,8 +387,14 @@ test('decode an EAN-13 image locally and log a zero-calorie item with complete n
   });
   await p.locator('.nutrition .primary').click();
   await p.getByLabel('Сканировать штрихкод').click();
+  // A recent meal is visible before the camera has scanned. Wait for the
+  // decoded code and its exact diary match, then check stream teardown.
+  await p.getByText(/Из дневника. Сверь значения/).waitFor();
+  assert.equal(await p.locator('.search').inputValue(), code);
   await p.locator('.meal-name', { hasText: 'Test zero' }).waitFor();
   assert.equal(await p.evaluate(() => window.testTrack.readyState), 'ended');
+  await p.locator('.meal-name', { hasText: 'Test zero' }).click();
+  assert.equal(await p.locator('#grams').inputValue(), '1500');
 });
 
 test('save custom nutrition per portion as a reusable favorite', async (t) => {
@@ -405,7 +411,10 @@ test('save custom nutrition per portion as a reusable favorite', async (t) => {
   const { state } = await saved.json();
   assert.equal(state.records.favorites[0].kcal, 250);
   assert.equal(state.records.favorites[0].protein, 10);
+  assert.equal(state.meals[0].foodId, state.records.favorites[0].id);
   await p.locator('.nutrition .primary').click();
+  await p.locator('.search').fill('Мой хлеб');
+  assert.equal(await p.locator('.meal-name', { hasText: 'Мой хлеб' }).count(), 1);
   await p.getByText('Избранное', { exact: true }).click();
   await p.locator('.meal-name', { hasText: 'Мой хлеб' }).click();
   await p.locator('#grams').fill('80');
@@ -437,7 +446,9 @@ test('personal barcode, household portions, batch, copy and undo survive synchro
   await dlg.locator('.search').fill('гречка');
   await dlg.locator('.meal-name').first().click();
   assert.equal(await dlg.getByText('Завтрак', { exact: true }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await dlg.locator('.batch-preview').textContent(), 'Завтрак · Продуктов 2 · 384 ккал');
   await dlg.getByText('Обед', { exact: true }).click();
+  assert.equal(await dlg.locator('.batch-preview').textContent(), 'Завтрак + Обед · Продуктов 2 · 384 ккал');
   const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
   const { state } = await saved.json();
   assert.deepEqual(
@@ -479,6 +490,7 @@ test('one drink with label values follows meal edits and deletion, water has its
   await dlg.getByText('Другой напиток').click();
   await dlg.getByLabel('Название напитка').fill('Тестовый сок');
   await dlg.getByLabel('Объём').fill('500');
+  assert.deepEqual(await dlg.locator('.drink-preview b').allTextContents(), ['+500 мл', '+0 мл']);
   await dlg.getByLabel('Учесть КБЖУ').check();
   for (const [i, n] of [42, 0.5, 0, 10].entries()) await dlg.locator('.grid4 input').nth(i).fill(String(n));
   const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
@@ -491,6 +503,7 @@ test('one drink with label values follows meal edits and deletion, water has its
   assert.match(await hydration.locator('.goal-setting').textContent(), /1550/);
   await p.locator('.meal-row').click();
   await dlg.locator('#grams').fill('200');
+  assert.deepEqual(await dlg.locator('.drink-preview b').allTextContents(), ['−300 мл', '+0 мл']);
   await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
   await open(p);
   assert.equal(await hydration.locator('.average').textContent(), '450 мл');
@@ -758,4 +771,125 @@ test('saved barcode works after a reload without a second external lookup', asyn
   await page.locator('#grams').fill('250');
   assert.equal(await page.locator('.preview-macros b').first().textContent(), '115');
   assert.equal(calls, 1);
+});
+
+test('unlisted product can be saved from a label, logged and found by name or padded code', async (t) => {
+  const p = await device(t, 130);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  const dlg = p.locator('dialog');
+  const label = 'Тестовый напиток без сахара';
+  await dlg.locator('.search').fill(label);
+  await dlg.getByText('Добавить по этикетке').click();
+  assert.equal(await dlg.getByLabel('Название продукта').inputValue(), label);
+  await dlg.getByLabel('Штрихкод · необязательно').fill('4006381333931');
+  await dlg.getByText('На 100 мл', { exact: true }).click();
+  for (const [i, n] of [2, 0, 0, 0.5].entries()) await dlg.locator('.grid4 input').nth(i).fill(String(n));
+  await dlg.getByLabel('Обычная порция, мл').fill('300');
+  await dlg.getByText('Сохранить продукт').click();
+  assert.equal(await dlg.locator('#grams').inputValue(), '300');
+  assert.equal(await dlg.locator('.preview-macros b').first().textContent(), '6');
+  const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.records.products.length, 1);
+  assert.equal(state.meals[0].foodId, state.records.products[0].id);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  await dlg.locator('.search').fill('напиток тестовый');
+  assert.deepEqual(await dlg.locator('.meal-name').allTextContents(), [label]);
+  await dlg.locator('.search').fill('04006381333931');
+  await dlg.locator('.meal-name', { hasText: label }).click();
+  assert.equal(await dlg.locator('#grams').getAttribute('aria-label'), 'Порция, мл');
+});
+
+test('recent manual dish uses the last portion and leaves the original unchanged', async (t) => {
+  const p = await device(t, 131);
+  await open(p);
+  await Promise.all([add(p, 'Обед', true), response(p, 'sync')]);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  const dlg = p.locator('dialog');
+  await dlg.getByText('Последняя порция · 200 г').waitFor();
+  await dlg.locator('.meal-name').first().click();
+  assert.equal(await dlg.locator('#grams').inputValue(), '200');
+  await dlg.locator('#grams').fill('100');
+  const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.deepEqual(
+    state.meals.map((m) => [m.name, m.grams, m.kcal]),
+    [
+      ['Обед', 200, 310],
+      ['Обед', 100, 155],
+    ],
+  );
+  assert.notEqual(state.meals[0].id, state.meals[1].id);
+});
+
+test('external results respect a sugar qualifier and alternate spelling requires a tap', async (t) => {
+  const p = await device(t, 132);
+  const calls = [];
+  await p.route('**/api/foods/off**', (r) => {
+    const term = new URL(r.request().url()).searchParams.get('q');
+    calls.push(term);
+    const card = {
+      id: 'off-4006381333931',
+      category: 'Open Food Facts',
+      name: 'Demo Cola',
+      unit: 'ml',
+      defaultPortion: 100,
+      emoji: '🥤',
+      kcal: 40,
+      carbs: 10,
+      protein: 0,
+      fat: 0,
+    };
+    return r.fulfill({
+      json: {
+        items:
+          term === 'Demo Cola без сахара'
+            ? [card, { ...card, id: 'off-5012345678900', name: 'Demo Cola Zero Sugar', carbs: 0, kcal: 0 }]
+            : [],
+      },
+    });
+  });
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  const dlg = p.locator('dialog');
+  await dlg.locator('.search').fill('Demo Cola без сахара');
+  await dlg.getByText('Demo Cola Zero Sugar').waitFor();
+  assert.equal(await dlg.locator('.meal-name').count(), 1);
+  await dlg.locator('.search').fill('Даниссимо 5%');
+  await dlg.getByText('Искать «danissimo 5%»').waitFor();
+  assert.equal(calls.length, 2);
+  await dlg.getByText('Искать «danissimo 5%»').click();
+  await dlg.getByText('Искать «даниссимо 5%»').waitFor();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2], 'danissimo 5%');
+});
+
+test('a 1.5 litre drink counts once and leaves the plain water goal unchanged', async (t) => {
+  const page = await device(t, 133);
+  await open(page);
+  const hydration = page.locator('.hydration');
+  const dialog = page.locator('dialog');
+  await hydration.locator('h2 + button').click();
+  assert.deepEqual(await dialog.locator('.drink-preview b').allTextContents(), ['+250 мл', '+250 мл']);
+  await Promise.all([dialog.locator('.primary').click(), response(page, 'sync')]);
+  await hydration.locator('h2 + button').click();
+  await dialog.getByText('Другой напиток').click();
+  await dialog.getByLabel('Название напитка').fill('Тестовая кола без сахара');
+  await dialog.getByText('1500', { exact: true }).click();
+  assert.deepEqual(await dialog.locator('.drink-preview b').allTextContents(), ['+1500 мл', '+0 мл']);
+  await Promise.all([dialog.locator('.primary').click(), response(page, 'sync')]);
+  await open(page);
+  assert.equal(await hydration.locator('.average').textContent(), '1750 мл');
+  await hydration.getByText('Из них вода · 250 мл').waitFor();
+  await hydration.locator('h2 + button').click();
+  page.once('dialog', (d) => d.accept());
+  await Promise.all([
+    dialog.locator('.item', { hasText: 'Тестовая кола без сахара' }).locator('button').click(),
+    response(page, 'sync'),
+  ]);
+  assert.equal(await hydration.locator('.average').textContent(), '250 мл');
+  await hydration.getByText('Из них вода · 250 мл').waitFor();
 });

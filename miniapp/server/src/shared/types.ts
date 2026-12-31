@@ -6,6 +6,8 @@ export interface FoodItem {
   emoji: string;
   category: string;
   barcode?: string;
+  /** Preserve an explicit opt-out when repeating a liquid from the diary. */
+  beverage?: boolean;
   englishName?: string;
   unit?: 'g' | 'ml';
   /** per 100 g, or 100 ml if specified */

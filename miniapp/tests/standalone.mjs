@@ -39,7 +39,7 @@ for (const temporary of [false, true]) {
     await page.getByText('Главная', { exact: true }).click();
     await page.locator('.nutrition .primary').click();
     await page.locator('.search').fill('киноа');
-    await page.locator('.meal-name', { hasText: 'Quinoa, cooked' }).first().waitFor();
+    await page.locator('.meal-name', { hasText: 'Киноа отварная' }).first().waitFor();
     await page.reload();
     if (temporary) await page.getByText('Открыть пример за 14 дней').waitFor();
     else assert.equal(await page.locator('.hydration .average').textContent(), '1250 мл');

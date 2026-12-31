@@ -1,6 +1,8 @@
 import {average,dailySeries,normOn} from '../src/lib/summary';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { convertValues, portionSource } from '../src/lib/nutrition';
+import { diaryFoods, findSavedCode, matchFoods } from '../src/lib/food-library';
+import { alternateBrand } from '../server/src/shared/food-search';
 import { searchFoods } from '../src/data/foods';
 import { applyPetting, isSpeciesUnlocked, levelFromXp, withProgress } from '../server/src/shared/progress';
 import { defaults, materialize, type Journal } from '../src/lib/sync-types';
@@ -261,5 +263,60 @@ describe('profile confirmation and legacy data', () => {
     });
     expect(corrected.records.goals).toEqual([]);
     expect(corrected.profile.customGoal).toBeNull();
+  });
+});
+
+describe('packaged foods and diary recall', () => {
+  it('uses the entire brand and qualifiers across alphabets', () => {
+    const names = [
+      'Cola · Dobry',
+      'Dobry Cola Zero Sugar',
+      'Cola · Другой бренд',
+      'Dobry Cola без добавленного сахара',
+    ];
+    const foods = names.map((name, i) => ({ ...food, id: 'sample-' + i, name, englishName: undefined }));
+    expect(matchFoods('Добрый Кола без сахара', foods).map((f) => f.name)).toEqual([names[1]]);
+    expect(matchFoods('Даниссимо 5%', [{ ...food, name: 'Danissimo 15%' }])).toEqual([]);
+    expect(matchFoods('Вкусно — и точка', [{ ...food, name: 'McDonald’s Биг Мак' }])).toEqual([]);
+    expect(alternateBrand('Даниссимо 5%')).toBe('danissimo 5%');
+    expect(alternateBrand('Добрый Кола без сахара')).toContain('без сахара');
+  });
+
+  it('matches local and US reference foods without treating different variants as identical', () => {
+    expect(searchFoods('батон')[0].name).toBe('Белый хлеб');
+    expect(searchFoods('батон').some((item) => item.name.includes('батончик'))).toBe(false);
+    expect(searchFoods('изюм')[0].englishName).toBe('Raisins, dark, seedless');
+    expect(searchFoods('изолят')[0].englishName).toContain('Whey protein');
+    expect(searchFoods('сникерс')[0].name).toBe('Snickers батончик (США)');
+    expect(searchFoods('редбулл без сахара')[0].name).toContain('без сахара');
+    expect(searchFoods('бургер кинг картошка фри')[0].name).toContain('Burger King картофель фри');
+    expect(searchFoods('киноа сухая')[0].name).toBe('Киноа сухая');
+    expect(searchFoods('Киноа отварная')[0].kcal).toBe(120);
+    expect(searchFoods('Киноа сухая')[0].kcal).not.toBe(120);
+    expect(searchFoods('авокадо')[0].englishName).toBe('Avocados, raw');
+  });
+
+  it('recognises the same GTIN with different padding, without numeric coercion', () => {
+    const pack = { ...food, id: 'off-04006381333931' };
+    expect(findSavedCode([pack], '4006381333931')).toBe(pack);
+    expect(findSavedCode([pack], '4006381333932')).toBeUndefined();
+    expect(findSavedCode([{ ...food, barcode: '4006381333931' }], '04006381333931')).toMatchObject({
+      barcode: '4006381333931',
+    });
+  });
+
+  it('repeats exact unrounded portions and keeps distinct manual items and drink settings', () => {
+    const per100 = { kcal: 123.456, protein: 7.3, fat: 1.04, carbs: 24 };
+    const manual = { ...meal, foodId: 'custom', name: 'Обед', per100 };
+    const cards = diaryFoods([
+      manual,
+      { ...manual, id: 'm2', name: 'Ужин' },
+      { ...manual, id: 'm3', grams: 153 },
+      { ...manual, id: 'm4', unit: 'ml', beverage: false, name: 'Соус' },
+    ]);
+    expect(cards.map((f) => f.name)).toEqual(['Соус', 'Обед', 'Ужин']);
+    expect(cards[0]).toMatchObject({ unit: 'ml', beverage: false });
+    expect(cards[1]).toMatchObject({ ...per100, defaultPortion: 153 });
+    expect(new Set(cards.map((f) => f.id)).size).toBe(3);
   });
 });

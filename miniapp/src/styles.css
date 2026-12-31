@@ -1900,3 +1900,38 @@ dialog .item span {
 .grid4 input[aria-invalid='true'] {
   outline: 2px solid #c14c38;
 }
+
+.label-fallback {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border-radius: 20px;
+  background: var(--track);
+  overflow-wrap: anywhere;
+}
+.label-fallback .link {
+  text-align: left;
+  min-height: 44px;
+}
+
+.basket .actions > button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.drink-preview,
+.batch-preview {
+  background: var(--active);
+  border-radius: 14px;
+  padding: 12px;
+  margin: 8px 0;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.drink-preview span {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}

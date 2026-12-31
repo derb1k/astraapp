@@ -4,6 +4,7 @@ import { portionSource, convertValues, type FoodValues, type NutritionMode } fro
 import { todayISO, type FoodItem, type MealType, type MealEntry } from '../lib/types';
 import { useStore, type DraftMeal } from '../lib/store';
 import { haptic } from '../lib/telegram';
+import { DrinkPreview } from '../components/DrinkPreview';
 import { Catalog } from '../components/Catalog';
 import { mealTypes, useLocale } from '../lib/locale';
 import { Icon } from '../components/Icon';
@@ -24,7 +25,7 @@ function guessMealType(): MealType {
 }
 
 export default function Add({ target, onClose }: Props) {
-  const { t, dateLabel } = useLocale();
+  const { t, dateLabel, mealLabel } = useLocale();
   const dialog = useRef<HTMLDialogElement>(null);
   const { addBatch, record } = useStore();
   const [batch, setBatch] = useState<DraftMeal[]>([]);
@@ -105,7 +106,8 @@ export default function Add({ target, onClose }: Props) {
           {batch.map(({ entry }, i) => (
             <div className="actions" key={i}>
               <span>
-                {entry.name} · {entry.grams} {entry.unit === 'ml' ? t('мл', 'ml') : t('г', 'g')}
+                {mealLabel(entry.mealType)} · {entry.name} · {entry.grams}{' '}
+                {entry.unit === 'ml' ? t('мл', 'ml') : t('г', 'g')}
               </span>
               <button
                 type="button"
@@ -149,7 +151,7 @@ export default function Add({ target, onClose }: Props) {
         />
       ) : (
         <Portion
-          count={batch.length}
+          batch={batch}
           submitItem={(item, more) => {
             if (!more) return finish([...batch, item]);
             setBatch([...batch, item]);
@@ -173,19 +175,20 @@ function Portion({
   food,
   back,
   submitItem,
-  count,
+  batch,
 }: Props & {
   submitItem: (item: DraftMeal, more: boolean) => boolean;
-  count: number;
+  batch: DraftMeal[];
   food: FoodItem | null;
   back: () => void;
 }) {
   const { lang, t, unit: gram, kcal, mealLabel, macroLabels, number } = useLocale();
   const { removeMeal, updateMeal, meals } = useStore();
   const { entry, date } = target;
+  const count = batch.length;
   const original = entry ?? food;
   const ml = original?.unit === 'ml';
-  const [beverage, setBeverage] = useState(entry ? !!entry.beverage : true);
+  const [beverage, setBeverage] = useState(entry ? !!entry.beverage : (food?.beverage ?? true));
   const unit = ml ? t('мл', 'ml') : gram;
   const source = entry?.source ?? food?.category;
   const id = entry?.foodId ?? food?.id ?? 'custom';
@@ -279,6 +282,7 @@ function Portion({
               value: {
                 id: 'custom-' + crypto.randomUUID(),
                 category: 'custom',
+                beverage: values.beverage,
                 name: values.name,
                 unit: values.unit,
                 emoji: values.emoji,
@@ -287,6 +291,10 @@ function Portion({
               },
             }
           : undefined;
+      if (custom) {
+        values.foodId = custom.value.id;
+        values.source = custom.value.category;
+      }
       if (!submitItem({ entry: values, extra: custom ? [custom] : [] }, more)) return setError(failed);
     }
     haptic('success');
@@ -348,6 +356,14 @@ function Portion({
                   ? t('Свой продукт', 'Custom food')
                   : source}
               {id.startsWith('off-') ? ' · ' + id.slice(4) : ''}
+            </small>
+          )}
+          {original?.name?.includes('(США)') && source?.includes('USDA') && (
+            <small>
+              {t(
+                'Данные для США. Состав местного продукта может отличаться.',
+                'US reference. The product in your region may differ.',
+              )}
             </small>
           )}
           {id.startsWith('off-') && (
@@ -429,6 +445,9 @@ function Portion({
           {t('Учитывать в напитках', 'Count as a drink')}
         </label>
       )}
+      {ml && validWeight && (
+        <DrinkPreview change={(beverage ? weight : 0) - (entry?.beverage ? entry.grams : 0)} />
+      )}
       <Measures
         ml={ml}
         unit={unit}
@@ -502,6 +521,15 @@ function Portion({
           <input type="checkbox" checked={favorite} onChange={(e) => setFavorite(e.target.checked)} />
           {t('Сохранить в избранное', 'Save to favorites')}
         </label>
+      )}
+      {count > 0 && validWeight && !missing.size && (
+        <div className="batch-preview" aria-live="polite">
+          {[...new Set([...batch.map((i) => i.entry.mealType), mealType])].map(mealLabel).join(' + ')}
+          {' · '}
+          {t('Продуктов', 'Items')} {count + 1}
+          {' · '}
+          {number(batch.reduce((sum, i) => sum + i.entry.kcal, totals.kcal))} {kcal}
+        </div>
       )}
       <button type="submit" className="primary">
         <Icon name="check" />

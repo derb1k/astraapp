@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { foodById, foodLabel, searchFoods } from '../data/foods';
+import { useEffect, useMemo, useState } from 'react';
+import { foodLabel, searchFoods } from '../data/foods';
 import { useStore } from '../lib/store';
-import { rankFoods, searchText } from '../../server/src/shared/food-search';
+import { diaryFoods, libraryFoods, matchFoods, findSavedCode } from '../lib/food-library';
+import { alternateBrand, rankFoods } from '../../server/src/shared/food-search';
 import { useLocale } from '../lib/locale';
 import { lookupFoods } from '../lib/api';
 import { validBarcode } from '../../server/src/shared/barcode';
@@ -13,12 +14,14 @@ import { PersonalFood } from './PersonalFood';
 import { Scanner } from './Scanner';
 
 function useSearch(query: string) {
+  const [active, setActive] = useState('');
   const [ref, setRef] = useState<FoodItem[]>([]);
   const [extra, setExtra] = useState<FoodItem[]>([]);
   const [status, setStatus] = useState('');
   const q = query.trim();
   const code = /^[\d\s-]+$/.test(q) ? q.replace(/\D/g, '') : '';
   useEffect(() => {
+    setActive(q);
     setRef([]);
     setExtra([]);
     setStatus('');
@@ -56,16 +59,10 @@ function useSearch(query: string) {
     };
   }, [q, code]);
   const items = new Map<string, FoodItem>();
+  if (active !== q) return { items: code ? [] : searchFoods(q), status: 'loading' };
+  if (code) return { items: extra, status };
   for (const f of [...searchFoods(q), ...ref, ...extra]) items.set(f.id, f);
-  const all = [...items.values()];
-  if (!q || code) return { items: all, status };
-  // Rank across sources. Keep brand matches returned only by the upstream index.
-  const ranked = rankFoods(
-    q,
-    all.map((food) => ({ food, text: searchText(food) })),
-  );
-  const matched = new Set(ranked.map((f) => f.id));
-  return { items: [...ranked, ...extra.filter((f) => !matched.has(f.id))], status };
+  return { items: [...items.values()], status };
 }
 
 type CatalogProps = {
@@ -146,23 +143,32 @@ function Search({
   const [scan, setScan] = useState(false);
   const [error, setError] = useState(false);
   const code = q.replace(/[\s-]/g, '');
-  const savedPack = validBarcode(code) ? records.favorites.find((f) => f.id === 'off-' + code) : undefined;
-  const mine = !!savedPack || records.products.some((f) => f.barcode === code);
-  const { items, status } = useSearch(tab === 0 && !mine ? q : '');
-  const [personal, setPersonal] = useState<FoodItem | 'new' | null>(null);
+  const isCode = validBarcode(code);
+  const history = useMemo(() => diaryFoods(meals), [meals]);
+  const library = useMemo(() => libraryFoods(records, history), [records, history]);
+  const savedPack = isCode ? findSavedCode(records.favorites, code) : undefined;
+  const previous = isCode ? findSavedCode(history, code) : undefined;
   const products = records.products;
-  const local = products.filter(
-    (f) => f.name.toLowerCase().includes(q.trim().toLowerCase()) || f.barcode === code,
-  );
-  // A personally entered label takes precedence. Saved OFF cards also work offline.
-  if (!local.length && savedPack && tab === 0) local.push(savedPack);
+  const own = isCode ? findSavedCode(products, code) : undefined;
+  const stored = own ?? savedPack ?? previous;
+  const { items, status } = useSearch(tab === 0 && !stored ? q : '');
+  const [personal, setPersonal] = useState<FoodItem | 'new' | null>(null);
+  const [limit, setLimit] = useState(24);
+  useEffect(() => setLimit(24), [q, tab]);
+  const text = q.trim();
+  const byName = personal === 'new' && tab === 0 && !!text && !isCode;
   if (personal)
     return (
       <PersonalFood
         initial={personal === 'new' ? undefined : personal}
-        code={validBarcode(code) ? code : ''}
-        close={() => {
+        code={isCode ? code : ''}
+        suggestedName={byName ? text : undefined}
+        close={(created) => {
           setPersonal(null);
+          if (byName) {
+            if (created) select(created);
+            return;
+          }
           setQ('');
           setTab(3);
           setScan(false);
@@ -170,26 +176,41 @@ function Search({
       />
     );
   const recipes = records.recipes.map(recipeFood);
-  const recentIds = [...new Set([...meals].reverse().map((m) => m.foodId))];
-  const recent = recentIds
-    .map(
-      (id) =>
-        foodById.get(id) ?? products.find((f) => f.id === id) ?? records.favorites.find((f) => f.id === id),
-    )
-    .filter((f): f is FoodItem => !!f)
-    .slice(0, 4);
+  const recent = history.slice(0, 4);
+  const recentIds = new Set(recent.map((f) => f.id));
+  const owned = new Map<string, FoodItem>();
+  if (tab === 0 && text && !isCode) {
+    for (const f of rankFoods(text, library)) owned.set(f.id, f);
+  }
+  // A similar package with a different percentage or sugar claim should
+  // not be offered as a match, even if returned by a broad external query.
+  const combined = [...owned.values(), ...items.filter((f) => !owned.has(f.id))];
+  const results = stored
+    ? [stored]
+    : !text
+      ? items.filter((f) => !recentIds.has(f.id))
+      : isCode
+        ? items
+        : matchFoods(text, combined);
   const list =
     tab === 0
-      ? mine
-        ? local
-        : q
-          ? [...local, ...items]
-          : items
+      ? results
       : tab === 1
         ? records.favorites.map((f) => recipes.find((r) => r.id === f.id) ?? f)
         : tab === 3
-          ? local
+          ? isCode
+            ? own
+              ? [own]
+              : []
+            : matchFoods(text, products)
           : recipes;
+  const water = !!addWater && /^(вода|water)$/i.test(text);
+  const emptySearch =
+    tab === 0 && !!text && !isCode && !water && !list.length && status !== 'loading' && status !== 'invalid';
+  const alternate =
+    emptySearch && import.meta.env.MODE !== 'standalone' && status !== 'limited' && status !== 'unavailable'
+      ? alternateBrand(text)
+      : undefined;
   const statusLabel: Record<string, string> = {
     limited: t(
       'Поиск по упаковкам занят. Попробуй через минуту.',
@@ -209,7 +230,7 @@ function Search({
     setQ('');
     setScan(false);
   };
-  const row = (f: FoodItem) => {
+  const row = (f: FoodItem, fromDiary = false) => {
     const favorite = records.favorites.some((x) => x.id === f.id);
     const recipe = records.recipes.find((x) => x.id === f.id);
     const ml = f.unit === 'ml';
@@ -223,11 +244,17 @@ function Search({
               {number(f.kcal)} {kcal} / 100 {ml ? t('мл', 'ml') : unit}
             </small>
             <small>
-              {recipe
-                ? t('Свой рецепт', 'Recipe')
-                : f.category === 'custom'
-                  ? t('Свой продукт', 'Custom food')
-                  : f.category}
+              {fromDiary
+                ? t('Последняя порция', 'Last serving') +
+                  ' · ' +
+                  number(f.defaultPortion) +
+                  ' ' +
+                  (ml ? t('мл', 'ml') : unit)
+                : recipe
+                  ? t('Свой рецепт', 'Recipe')
+                  : f.category === 'custom'
+                    ? t('Свой продукт', 'Custom food')
+                    : f.category}
               {!edit && ml ? t(' · нужен вес в граммах', ' · requires grams') : ''}
             </small>
           </span>
@@ -332,17 +359,19 @@ function Search({
               }}
             />
           )}
-          {savedPack && local.includes(savedPack) && (
+          {stored && !own && (
             <small>
-              {t('Из избранного. Сверь значения с упаковкой.', 'From favorites. Check against the label.')}
+              {savedPack
+                ? t('Из избранного. Сверь значения с упаковкой.', 'From favorites. Check against the label.')
+                : t('Из дневника. Сверь значения с упаковкой.', 'From the diary. Check against the label.')}
             </small>
           )}
-          {edit && validBarcode(code) && !local.some((f) => f.barcode === code) && (
+          {edit && isCode && !own && (
             <button className="link" onClick={() => setPersonal('new')}>
               + {t('Сохранить продукт с этим кодом', 'Save food with this barcode')}
             </button>
           )}
-          {addWater && /^(вода|water)$/i.test(q.trim()) && (
+          {water && (
             <button type="button" className="secondary" onClick={addWater}>
               {t('Записать 250 мл воды', 'Log 250 ml of water')}
             </button>
@@ -353,10 +382,10 @@ function Search({
               {t('Ввести блюдо вручную', 'Enter food manually')}
             </button>
           )}
-          {!q && recent.length > 0 && (
+          {!text && recent.length > 0 && (
             <>
               <h3>{t('Недавние', 'Recent')}</h3>
-              {recent.map(row)}
+              {recent.map((f) => row(f, true))}
             </>
           )}
           <h3>{t('Каталог', 'Foods')}</h3>
@@ -370,10 +399,35 @@ function Search({
           {t('Создать рецепт', 'Create recipe')}
         </button>
       )}
-      {list.filter((f) => tab !== 0 || q || !recent.some((r) => r.id === f.id)).map(row)}
+      {list.slice(0, limit).map((f) => row(f))}
+      {list.length > limit && (
+        <button type="button" className="secondary" onClick={() => setLimit(limit + 24)}>
+          {t('Показать ещё', 'Show more')} · {Math.min(24, list.length - limit)}
+        </button>
+      )}
+      {emptySearch && edit && (
+        <div className="label-fallback">
+          <b>{t('Не нашёлся нужный продукт?', 'Can’t find your food?')}</b>
+          {alternate && (
+            <button className="link" type="button" onClick={() => setQ(alternate)}>
+              {t('Искать', 'Search')} «{alternate}»
+            </button>
+          )}
+          <small>
+            {t(
+              'Введи КБЖУ с упаковки один раз. Продукт останется в разделе «Мои».',
+              'Enter the label values once. You’ll find this food in My foods.',
+            )}
+          </small>
+          <button type="button" className="secondary" onClick={() => setPersonal('new')}>
+            {t('Добавить по этикетке', 'Add from label')}
+          </button>
+        </div>
+      )}
       {!list.length &&
+        !(emptySearch && edit) &&
         (!status || tab !== 0 || status === 'unavailable' || status === 'limited') &&
-        !(addWater && /^(вода|water)$/i.test(q.trim())) && (
+        !water && (
           <p>
             {tab === 3
               ? t('Здесь будут продукты с твоими данными.', 'Save your own label values here.')

@@ -6,6 +6,7 @@ import { allDrinks } from '../lib/summary';
 import { convertValues } from '../lib/nutrition';
 import { mealTypes } from '../lib/locale';
 import type { MealType } from '../lib/types';
+import { DrinkPreview } from './DrinkPreview';
 import { GoalSettings } from './GoalSettings';
 import { Icon } from './Icon';
 
@@ -234,6 +235,7 @@ export function Drinks({ date }: { date: string }) {
                 'All drinks count toward total fluid. Your water goal counts plain water only.',
               )}
             </p>
+            {+ml >= 1 && +ml <= 10000 && <DrinkPreview change={+ml} water={water} />}
             {badLabel && !water && nutrition && (
               <p role="alert">
                 {t('Сверь БЖУ на 100 мл с этикеткой.', 'Check macros per 100 ml on the label.')}

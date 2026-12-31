@@ -1,12 +1,22 @@
 import { useState } from 'react';
-import { validBarcode } from '../../server/src/shared/barcode';
+import { sameBarcode, validBarcode } from '../../server/src/shared/barcode';
 import { validFood } from '../../server/src/shared/records';
 import { useLocale } from '../lib/locale';
 import { useStore } from '../lib/store';
 import type { FoodItem } from '../lib/types';
 import { Scanner } from './Scanner';
 
-export function PersonalFood({ initial, code, close }: { initial?: FoodItem; code: string; close: () => void }) {
+export function PersonalFood({
+  initial,
+  code,
+  close,
+  suggestedName,
+}: {
+  initial?: FoodItem;
+  code: string;
+  suggestedName?: string;
+  close: (created?: FoodItem) => void;
+}) {
   const { t, macroLabels } = useLocale();
   const { record, records } = useStore();
   const [scan, setScan] = useState(false);
@@ -17,8 +27,10 @@ export function PersonalFood({ initial, code, close }: { initial?: FoodItem; cod
   const labels = { kcal: t('Калории', 'Calories'), ...macroLabels };
   const fav = records.favorites.some((f) => f.id === id);
   const save = (value: FoodItem | string) => {
-    if (record({ collection: 'products', value }, ...(fav ? [{ collection: 'favorites' as const, value }] : [])))
-      close();
+    if (
+      record({ collection: 'products', value }, ...(fav ? [{ collection: 'favorites' as const, value }] : []))
+    )
+      close(!initial && typeof value !== 'string' ? value : undefined);
     else setError(t('Не удалось сохранить продукт', 'Could not save product'));
   };
   return (
@@ -54,7 +66,7 @@ export function PersonalFood({ initial, code, close }: { initial?: FoodItem; cod
             carbs: Number(data.get('carbs')),
           };
           if (barcode && !validBarcode(barcode)) return setError(t('Проверь штрихкод', 'Check the barcode'));
-          if (barcode && records.products.some((p) => p.id !== id && p.barcode === barcode))
+          if (barcode && records.products.some((p) => p.id !== id && sameBarcode(p.barcode ?? '', barcode)))
             return setError(t('Этот код уже есть в библиотеке', 'Barcode already in your library'));
           if (!validFood(f) || f.protein + f.fat + f.carbs > 103 || f.kcal > 950)
             return setError(t('Проверь название и КБЖУ', 'Check the name and nutrition'));
@@ -63,7 +75,7 @@ export function PersonalFood({ initial, code, close }: { initial?: FoodItem; cod
       >
         <label className="field">
           {t('Название продукта', 'Food name')}
-          <input name="name" required maxLength={150} defaultValue={initial?.name} />
+          <input name="name" required maxLength={150} defaultValue={initial?.name ?? suggestedName} />
         </label>
         <label className="field">
           {t('Штрихкод · необязательно', 'Barcode · optional')}
@@ -76,7 +88,13 @@ export function PersonalFood({ initial, code, close }: { initial?: FoodItem; cod
         </label>
         <div className="choices">
           {[t('На 100 г', 'Per 100 g'), t('На 100 мл', 'Per 100 ml')].map((s, i) => (
-            <button type="button" className="chip" key={s} aria-pressed={ml === !!i} onClick={() => setMl(!!i)}>
+            <button
+              type="button"
+              className="chip"
+              key={s}
+              aria-pressed={ml === !!i}
+              onClick={() => setMl(!!i)}
+            >
               {s}
             </button>
           ))}
@@ -112,7 +130,7 @@ export function PersonalFood({ initial, code, close }: { initial?: FoodItem; cod
         {error && <p role="alert">{error}</p>}
         <button className="primary">{t('Сохранить продукт', 'Save food')}</button>
         <div className="actions">
-          <button type="button" className="link" onClick={close}>
+          <button type="button" className="link" onClick={() => close()}>
             {t('Отмена', 'Cancel')}
           </button>
           {initial && (

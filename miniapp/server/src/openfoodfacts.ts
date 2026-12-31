@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { FoodItem } from './shared/types.js';
-import { validBarcode } from './shared/barcode.js';
+import { sameBarcode, validBarcode } from './shared/barcode.js';
 
 interface Product {
   product_name_ru?: string;
@@ -8,7 +8,7 @@ interface Product {
   code?: string;
   brands?: string;
   nutrition_data_per?: string;
-  product_quantity_unit?: string;
+  countries_tags?: string[];
   nutriments?: Record<string, unknown>;
 }
 function num(v: unknown) {
@@ -102,7 +102,7 @@ export function mapProduct(p: Product): FoodItem | null {
   };
 }
 
-const fields = 'code,product_name,product_name_ru,brands,nutriments,nutrition_data_per';
+const fields = 'code,product_name,product_name_ru,brands,countries_tags,nutriments,nutrition_data_per';
 type Result = { items: FoodItem[]; reason?: 'missing' | 'incomplete' };
 export function registerOFF(app: FastifyInstance, request: typeof fetch = fetch) {
   const cache = new Map<string, { time: number; result: Result }>();
@@ -135,13 +135,25 @@ export function registerOFF(app: FastifyInstance, request: typeof fetch = fetch)
     const body = (await res.json()) as { product?: Product; products?: Product[]; status?: number };
     if (barcode) {
       if (!body.product || body.status === 0) return { items: [], reason: 'missing' };
-      if (String(body.product.code).padStart(14, '0') !== q.padStart(14, '0'))
-        return { items: [], reason: 'missing' };
+      if (!sameBarcode(body.product.code ?? '', q)) return { items: [], reason: 'missing' };
       const food = mapProduct(body.product);
       return food ? { items: [food] } : { items: [], reason: 'incomplete' };
     }
     if (!Array.isArray(body.products)) throw Error('invalid response');
-    const items = body.products.map(mapProduct).filter((f): f is FoodItem => !!f);
+    // Countries are sales tags, not proof of origin or a recipe match.
+    // Prefer a complete RU listing for the same GTIN. Never combine fields
+    // from two records, even if they have the same title.
+    const priority = (p: Product) =>
+      (Array.isArray(p?.countries_tags) && p.countries_tags.includes('en:russia') ? 2 : 0) +
+      (typeof p?.product_name_ru === 'string' && p.product_name_ru.trim() ? 1 : 0);
+    const packs = new Map<string, FoodItem>();
+    for (const product of body.products.sort((a, b) => priority(b) - priority(a))) {
+      const food = mapProduct(product);
+      if (!food) continue;
+      const key = product.code!.padStart(14, '0');
+      if (!packs.has(key)) packs.set(key, food);
+    }
+    const items = [...packs.values()];
     return body.products.length && !items.length ? { items, reason: 'incomplete' } : { items };
   }
   app.get<{ Querystring: { q?: string; code?: string } }>('/api/foods/off', async (req, reply) => {

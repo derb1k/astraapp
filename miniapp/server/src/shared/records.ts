@@ -56,6 +56,7 @@ export function validFood(f: FoodItem) {
     text(f.category) &&
     (f.barcode === undefined || (typeof f.barcode === 'string' && validBarcode(f.barcode))) &&
     (f.englishName === undefined || text(f.englishName, 300)) &&
+    (f.beverage === undefined || (typeof f.beverage === 'boolean' && f.unit === 'ml')) &&
     (f.unit === undefined || f.unit === 'ml' || f.unit === 'g') &&
     range(f.defaultPortion, 100000, 0.01) &&
     range(f.kcal, 100000) &&

@@ -114,7 +114,7 @@ test('catalog resolves Russian aliases and full USDA results beyond the local li
   const buckwheat = await search('гречка');
   assert.ok(buckwheat.some((f) => f.id === 'buckwheat' && f.kcal === 92 && f.protein === 3.4));
   assert.ok(buckwheat.some((f) => f.name.includes('сухая') && f.kcal === 346));
-  assert.ok((await search('киноа')).some((f) => f.name === 'Quinoa, cooked' && f.kcal === 120));
+  assert.ok((await search('киноа')).some((f) => f.englishName === 'Quinoa, cooked' && f.kcal === 120));
 });
 
 test('barcode service validates GTIN, uses production host, caches and never fills in missing nutrition', async (t) => {
@@ -246,7 +246,7 @@ test('Russian reference ranking covers audit cases without changing nutrition or
     ['куриная грутка', 'Куриная грудка'],
     ['яйца вареные', 'Яйцо вкрутую'],
     ['молоко 2,5%', 'Молоко 2,5%'],
-    ['киноа', 'Quinoa, cooked'],
+    ['киноа', 'Киноа отварная'],
     ['борщ', 'Борщ'],
     ['гречка сухая', 'Гречневая крупа сухая'],
   ])
@@ -254,4 +254,64 @@ test('Russian reference ranking covers audit cases without changing nutrition or
   assert.ok(!(await search('творог 5%')).some((f) => f.name === 'Творог 4%'));
   assert.ok(!(await search('вода')).some((f) => f.name.startsWith('Тунец')));
   assert.ok(!(await search('овсянка')).some((f) => f.name.startsWith('Гречневая')));
+});
+
+test('quick catalog keeps source IDs and all nutrition values from the pinned dataset', async () => {
+  const { FOODS, searchReference } = await import('../dist/data/foods.js');
+  const { createRequire } = await import('node:module');
+  const { foods } = createRequire(import.meta.url)('tempo-food-db');
+  const quick = createRequire(import.meta.url)('../src/data/foods.json');
+  assert.deepEqual(quick, FOODS);
+  assert.equal(quick.length, 455);
+  assert.equal(new Set(quick.map((f) => f.id)).size, quick.length);
+  const all = searchReference('', 10000);
+  assert.equal(all.length, 7795);
+  assert.equal(new Set(all.map((f) => f.id)).size, all.length);
+  for (const f of quick.slice(145)) {
+    const row = foods[Number(f.id.replace('tempo1-', ''))];
+    assert.equal(f.englishName, row.name);
+    assert.deepEqual(
+      [f.kcal, f.protein, f.fat, f.carbs],
+      [row.kcal_per_100g, row.protein_g, row.fat_g, row.carbs_g],
+    );
+  }
+  assert.deepEqual(searchReference('кока-кола без сахара', 10), []);
+  assert.ok(searchReference('NOS', 10).some((item) => item.name.includes('NOS Zero')));
+  assert.ok(searchReference('quinoa', 30).some((item) => item.name.includes('Pasta,')));
+});
+
+test('packaged search prefers Russian listings, ignores incomplete duplicates and retains separate barcodes', async (t) => {
+  const app = Fastify();
+  t.after(() => app.close());
+  const record = {
+    code: '4006381333931',
+    product_name: 'Example',
+    brands: 'Demo',
+    nutriments: { 'energy-kcal_100g': 105, proteins_100g: 3, fat_100g: 5, carbohydrates_100g: 12 },
+  };
+  registerOFF(app, async (url) => {
+    assert.equal(url.searchParams.get('search_terms'), 'тест');
+    assert.match(url.searchParams.get('fields'), /countries_tags/);
+    assert.equal(url.searchParams.get('lc'), 'ru');
+    return Response.json({
+      products: [
+        record,
+        { ...record, code: '5012345678900' },
+        { ...record, code: '04006381333931', product_name_ru: 'Тест', countries_tags: ['en:russia'] },
+        {
+          ...record,
+          code: '96385074',
+          product_name_ru: 'Тест',
+          nutriments: {},
+          countries_tags: ['en:russia'],
+        },
+      ],
+    });
+  });
+  const result = await app.inject({ method: 'GET', url: '/api/foods/off?q=' + encodeURIComponent('тест') });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(
+    result.json().items.map((i) => i.name),
+    ['Тест · Demo', 'Example · Demo'],
+  );
 });
