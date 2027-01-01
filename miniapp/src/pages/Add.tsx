@@ -4,6 +4,7 @@ import { portionSource, convertValues, type FoodValues, type NutritionMode } fro
 import { todayISO, type FoodItem, type MealType, type MealEntry } from '../lib/types';
 import { useStore, type DraftMeal } from '../lib/store';
 import { haptic } from '../lib/telegram';
+import { FoodNavigation, useFoodDraft, useFoodExit } from '../components/FoodExit';
 import { DrinkPreview } from '../components/DrinkPreview';
 import { Catalog } from '../components/Catalog';
 import { mealTypes, useLocale } from '../lib/locale';
@@ -30,13 +31,7 @@ export default function Add({ target, onClose }: Props) {
   const { addBatch, record } = useStore();
   const [batch, setBatch] = useState<DraftMeal[]>([]);
   const [error, setError] = useState(false);
-  const close = () => {
-    if (
-      !batch.length ||
-      window.confirm(t('Закрыть без сохранения выбранных продуктов?', 'Discard selected foods?'))
-    )
-      onClose();
-  };
+  const exit = useFoodExit(batch.length > 0, onClose);
   const finish = (items: DraftMeal[]) => {
     const xp = addBatch(items);
     if (xp === null) {
@@ -73,99 +68,106 @@ export default function Add({ target, onClose }: Props) {
     dialog.current?.scrollTo(0, 0);
   }, [choosing]);
   return (
-    <dialog
-      ref={dialog}
-      onCancel={(e) => {
-        e.preventDefault();
-        close();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+    <FoodNavigation.Provider value={exit.nav}>
+      <dialog
+        ref={dialog}
+        onCancel={(e) => {
           e.preventDefault();
-          close();
-        }
-      }}
-      aria-labelledby="modal-title"
-    >
-      <div className="line">
-        <h2 id="modal-title">{title}</h2>
-        <button className="circle" aria-label={t('Закрыть', 'Close')} onClick={close}>
-          <Icon name="close" />
-        </button>
-      </div>
-      {target.date !== todayISO() && (
-        <p>
-          {dateLabel(new Date(target.date + 'T12:00:00'), { day: 'numeric', month: 'long', year: 'numeric' })}
-        </p>
-      )}
-      {batch.length > 0 && (
-        <div className="basket">
-          <b>
-            {t('Выбрано', 'Selected')} · {batch.length}
-          </b>
-          {batch.map(({ entry }, i) => (
-            <div className="actions" key={i}>
-              <span>
-                {mealLabel(entry.mealType)} · {entry.name} · {entry.grams}{' '}
-                {entry.unit === 'ml' ? t('мл', 'ml') : t('г', 'g')}
-              </span>
-              <button
-                type="button"
-                aria-label={t('Убрать продукт', 'Remove food')}
-                onClick={() => setBatch(batch.filter((_, j) => j !== i))}
-              >
-                <Icon name="close" />
-              </button>
-            </div>
-          ))}
-          {choosing && (
-            <button className="primary" onClick={() => finish(batch)}>
-              {t('Записать всё', 'Log all')} · {batch.reduce((a, i) => a + i.entry.kcal, 0)}{' '}
-              {t('ккал', 'kcal')}
-            </button>
-          )}
-        </div>
-      )}
-      {error && <p role="alert">{t('Не удалось записать продукты', 'Could not save foods')}</p>}
-      {choosing ? (
-        <Catalog
-          q={q}
-          setQ={setQ}
-          pick={setPicked}
-          addWater={
-            batch.length
-              ? undefined
-              : () => {
-                  const value = {
-                    id: crypto.randomUUID(),
-                    date: target.date,
-                    name: 'water',
-                    ml: 250,
-                    water: true,
-                  };
-                  if (record({ collection: 'drinks', value }))
-                    onClose(t('Записано 250 мл воды', 'Logged 250 ml of water'));
-                  else setError(true);
-                }
+          exit.goBack();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            exit.goBack();
           }
-        />
-      ) : (
-        <Portion
-          batch={batch}
-          submitItem={(item, more) => {
-            if (!more) return finish([...batch, item]);
-            setBatch([...batch, item]);
-            setQ('');
-            setPicked(null);
-            return true;
-          }}
-          target={batch.length ? { ...target, type: batch[batch.length - 1].entry.mealType } : target}
-          onClose={onClose}
-          food={picked === 'manual' ? null : picked}
-          back={() => setPicked(null)}
-        />
-      )}
-    </dialog>
+        }}
+        aria-labelledby="modal-title"
+      >
+        <div className="line">
+          <h2 id="modal-title">{title}</h2>
+          <button className="circle" aria-label={t('Закрыть', 'Close')} onClick={exit.close}>
+            <Icon name="close" />
+          </button>
+        </div>
+        {target.date !== todayISO() && (
+          <p>
+            {dateLabel(new Date(target.date + 'T12:00:00'), {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            })}
+          </p>
+        )}
+        {batch.length > 0 && (
+          <div className="basket">
+            <b>
+              {t('Выбрано', 'Selected')} · {batch.length}
+            </b>
+            {batch.map(({ entry }, i) => (
+              <div className="actions" key={i}>
+                <span>
+                  {mealLabel(entry.mealType)} · {entry.name} · {entry.grams}{' '}
+                  {entry.unit === 'ml' ? t('мл', 'ml') : t('г', 'g')}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t('Убрать продукт', 'Remove food')}
+                  onClick={() => setBatch(batch.filter((_, j) => j !== i))}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            ))}
+            {choosing && !exit.changed && (
+              <button className="primary" onClick={() => finish(batch)}>
+                {t('Записать всё', 'Log all')} · {batch.reduce((a, i) => a + i.entry.kcal, 0)}{' '}
+                {t('ккал', 'kcal')}
+              </button>
+            )}
+          </div>
+        )}
+        {error && <p role="alert">{t('Не удалось записать продукты', 'Could not save foods')}</p>}
+        {choosing ? (
+          <Catalog
+            q={q}
+            setQ={setQ}
+            pick={setPicked}
+            addWater={
+              batch.length
+                ? undefined
+                : () => {
+                    const value = {
+                      id: crypto.randomUUID(),
+                      date: target.date,
+                      name: 'water',
+                      ml: 250,
+                      water: true,
+                    };
+                    if (record({ collection: 'drinks', value }))
+                      onClose(t('Записано 250 мл воды', 'Logged 250 ml of water'));
+                    else setError(true);
+                  }
+            }
+          />
+        ) : (
+          <Portion
+            batch={batch}
+            submitItem={(item, more) => {
+              if (!more) return finish([...batch, item]);
+              setBatch([...batch, item]);
+              setQ('');
+              setPicked(null);
+              return true;
+            }}
+            target={batch.length ? { ...target, type: batch[batch.length - 1].entry.mealType } : target}
+            onClose={onClose}
+            food={picked === 'manual' ? null : picked}
+            back={() => setPicked(null)}
+          />
+        )}
+      </dialog>
+      {exit.prompt}
+    </FoodNavigation.Provider>
   );
 }
 
@@ -212,6 +214,20 @@ function Portion({
   );
   const [showMissing, setShowMissing] = useState(false);
   const [draft, setDraft] = useState<{ key: keyof FoodValues; value: string } | null>(null);
+  const initial = useRef({ name, grams, mealType, beverage, base });
+  const changed =
+    name !== initial.current.name ||
+    grams !== initial.current.grams ||
+    mealType !== initial.current.mealType ||
+    beverage !== initial.current.beverage ||
+    base !== initial.current.base ||
+    measureOpen ||
+    favorite;
+  const cancel = useFoodDraft(
+    changed,
+    entry ? undefined : back,
+    confirmDelete ? () => setConfirmDelete(false) : undefined,
+  );
   const weight = Number(grams);
   const validWeight = Number.isFinite(weight) && weight > 0 && weight <= 100000;
   const totals = convertValues(base, weight, units, 'portion');
@@ -549,7 +565,7 @@ function Portion({
           {t('Удалить запись', 'Delete entry')}
         </button>
       ) : (
-        <button type="button" className="secondary" onClick={back}>
+        <button type="button" className="secondary" onClick={cancel}>
           {t('Назад к поиску', 'Back to search')}
         </button>
       )}

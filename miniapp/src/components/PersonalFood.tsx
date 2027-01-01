@@ -4,6 +4,7 @@ import { validFood } from '../../server/src/shared/records';
 import { useLocale } from '../lib/locale';
 import { useStore } from '../lib/store';
 import type { FoodItem } from '../lib/types';
+import { useFoodDraft } from './FoodExit';
 import { Scanner } from './Scanner';
 
 export function PersonalFood({
@@ -24,6 +25,11 @@ export function PersonalFood({
   const [error, setError] = useState('');
   const [ml, setMl] = useState(initial?.unit === 'ml');
   const [id] = useState(() => initial?.id ?? 'custom-' + crypto.randomUUID());
+  const [edited, setEdited] = useState(false);
+  const cancel = useFoodDraft(
+    edited || barcode !== (initial?.barcode ?? code) || ml !== (initial?.unit === 'ml'),
+    () => close(),
+  );
   const labels = { kcal: t('Калории', 'Calories'), ...macroLabels };
   const fav = records.favorites.some((f) => f.id === id);
   const save = (value: FoodItem | string) => {
@@ -49,6 +55,10 @@ export function PersonalFood({
         />
       )}
       <form
+        onChange={(e) => {
+          const fields = e.currentTarget.querySelectorAll<HTMLInputElement>('input[name]');
+          setEdited([...fields].some((field) => field.value !== field.defaultValue));
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           const data = new FormData(e.currentTarget);
@@ -130,7 +140,7 @@ export function PersonalFood({
         {error && <p role="alert">{error}</p>}
         <button className="primary">{t('Сохранить продукт', 'Save food')}</button>
         <div className="actions">
-          <button type="button" className="link" onClick={() => close()}>
+          <button type="button" className="link" onClick={cancel}>
             {t('Отмена', 'Cancel')}
           </button>
           {initial && (

@@ -11,6 +11,7 @@ import type { FoodItem, Recipe, Ingredient } from '../lib/types';
 import { Icon } from './Icon';
 import { Dish } from './Meals';
 import { PersonalFood } from './PersonalFood';
+import { useFoodDraft } from './FoodExit';
 import { Scanner } from './Scanner';
 
 function useSearch(query: string) {
@@ -452,6 +453,15 @@ function RecipeEditor({ original, close }: { original?: Recipe; close: () => voi
   const [q, setQ] = useState('');
   const [error, setError] = useState(false);
   const [id] = useState(() => original?.id ?? 'recipe-' + crypto.randomUUID());
+  const changed =
+    name !== (original?.name ?? '') ||
+    weight !== (original ? String(original.yieldGrams) : '') ||
+    parts.length !== (original?.ingredients.length ?? 0) ||
+    parts.some(({ food, grams }, i) => {
+      const saved = original?.ingredients[i];
+      return food.id !== saved?.food.id || grams !== saved.grams;
+    });
+  const cancel = useFoodDraft(changed, close, search ? () => setSearch(false) : undefined);
   const recipe = { id, name: name.trim(), yieldGrams: Number(weight), ingredients: parts };
   const result = weight && Number(weight) > 0 ? recipeFood(recipe) : null;
   const valid = validRecipe(recipe);
@@ -549,7 +559,7 @@ function RecipeEditor({ original, close }: { original?: Recipe; close: () => voi
         {t('Сохранить рецепт', 'Save recipe')}
       </button>
       <div className="line">
-        <button className="link" onClick={close}>
+        <button className="link" onClick={cancel}>
           {t('Отмена', 'Cancel')}
         </button>
         {original && (

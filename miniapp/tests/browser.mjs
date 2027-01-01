@@ -893,3 +893,168 @@ test('a 1.5 litre drink counts once and leaves the plain water goal unchanged', 
   assert.equal(await hydration.locator('.average').textContent(), '250 мл');
   await hydration.getByText('Из них вода · 250 мл').waitFor();
 });
+
+test('recipe draft survives ingredient navigation, Escape and closing the editor', async (t) => {
+  const p = await device(t, 134);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  const dlg = p.locator('dialog[aria-labelledby=modal-title]');
+  const prompt = p.locator('.discard-prompt');
+  await dlg.getByText('Рецепты', { exact: true }).click();
+  await dlg.getByText('Создать рецепт').click();
+  await dlg.getByLabel('Название рецепта').fill('Пробная каша');
+  await dlg.getByText('Добавить ингредиент').click();
+  await dlg.locator('.search').fill('гречка');
+  await p.keyboard.press('Escape');
+  assert.equal(await dlg.getByLabel('Название рецепта').inputValue(), 'Пробная каша');
+  assert.equal(await prompt.count(), 0);
+  await dlg.getByText('Добавить ингредиент').click();
+  await dlg.locator('.search').fill('гречка');
+  await dlg.locator('.meal-name').first().click();
+  await dlg.getByLabel('Масса ингредиента').fill('300');
+  await dlg.getByLabel('Вес готового блюда').fill('600');
+  await p.keyboard.press('Escape');
+  await prompt.getByText('Продолжить ввод').waitFor();
+  await p.keyboard.press('Escape');
+  await prompt.waitFor({ state: 'detached' });
+  await dlg.getByLabel('Закрыть', { exact: true }).click();
+  await prompt.getByText('Продолжить ввод').click();
+  assert.equal(await dlg.getByLabel('Масса ингредиента').inputValue(), '300');
+  assert.equal(await dlg.getByLabel('Вес готового блюда').inputValue(), '600');
+  await Promise.all([dlg.getByText('Сохранить рецепт').click(), response(p, 'sync')]);
+  await dlg.locator('.meal-name', { hasText: 'Пробная каша' }).click();
+  await dlg.locator('#grams').fill('150');
+  assert.equal(await dlg.locator('.preview-macros b').first().textContent(), '69');
+  const [, saved] = await Promise.all([dlg.locator('.primary').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.equal(state.meals.length, 1);
+  assert.equal(state.meals[0].kcal, 69);
+  assert.equal(state.records.recipes.length, 1);
+});
+
+test('manual draft can be discarded independently of the selected batch', async (t) => {
+  const p = await device(t, 135);
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  const dlg = p.locator('dialog[aria-labelledby=modal-title]');
+  const prompt = p.locator('.discard-prompt');
+  await dlg.locator('.search').fill('гречка');
+  await dlg.locator('.meal-name').first().click();
+  await dlg.locator('.more-food').click();
+  await dlg.getByText('Ввести блюдо вручную').click();
+  await dlg.getByLabel('Название блюда').fill('Мой суп');
+  await dlg.locator('.grid4 input').first().fill('36');
+  await dlg.getByText('Назад к поиску').click();
+  await prompt.getByText('Продолжить ввод').click();
+  assert.equal(await dlg.getByLabel('Название блюда').inputValue(), 'Мой суп');
+  assert.equal(await dlg.locator('.grid4 input').first().inputValue(), '36');
+  await dlg.getByText('Назад к поиску').click();
+  await prompt.locator('.remove').click();
+  await dlg.locator('.search').waitFor();
+  assert.equal(await dlg.locator('.basket .actions').count(), 1);
+  await dlg.getByLabel('Закрыть', { exact: true }).click();
+  await prompt.getByText(/Выбранные продукты/).waitFor();
+  await prompt.getByText('Продолжить ввод').click();
+  const [, saved] = await Promise.all([dlg.getByText('Записать всё').click(), response(p, 'sync')]);
+  const { state } = await saved.json();
+  assert.deepEqual(
+    state.meals.map((m) => m.name),
+    ['Гречневая каша'],
+  );
+});
+
+test('Telegram back closes the scanner first and guards the unsaved label until discarded', async (t) => {
+  const p = await device(t, 136);
+  await p.addInitScript(() => {
+    const callbacks = new Set();
+    window.Telegram = {
+      WebApp: {
+        expand() {},
+        BackButton: {
+          isVisible: false,
+          show() {
+            this.isVisible = true;
+          },
+          hide() {
+            this.isVisible = false;
+          },
+          onClick(fn) {
+            callbacks.add(fn);
+          },
+          offClick(fn) {
+            callbacks.delete(fn);
+          },
+        },
+        isClosingConfirmationEnabled: false,
+        enableClosingConfirmation() {
+          this.isClosingConfirmationEnabled = true;
+        },
+        disableClosingConfirmation() {
+          this.isClosingConfirmationEnabled = false;
+        },
+      },
+    };
+    window.back = () => callbacks.forEach((fn) => fn());
+    window.guardState = () => [
+      callbacks.size,
+      Telegram.WebApp.BackButton.isVisible,
+      Telegram.WebApp.isClosingConfirmationEnabled,
+    ];
+  });
+  const back = () => p.evaluate(() => window.back());
+  const guard = () => p.evaluate(() => window.guardState());
+  await open(p);
+  await p.locator('.nutrition .primary').click();
+  const dlg = p.locator('dialog[aria-labelledby=modal-title]');
+  const prompt = p.locator('.discard-prompt');
+  await dlg.getByText('Мои', { exact: true }).click();
+  await dlg.getByText('Создать продукт').click();
+  assert.deepEqual(await guard(), [1, true, false]);
+  await dlg.getByLabel('Название продукта').fill('Пробный продукт');
+  await dlg.getByText('Сканировать штрихкод').click();
+  assert.deepEqual(await guard(), [1, true, true]);
+  await back();
+  await dlg.locator('.scan').waitFor({ state: 'detached' });
+  assert.equal(await prompt.count(), 0);
+  await back();
+  await prompt.waitFor();
+  await back();
+  await prompt.waitFor({ state: 'detached' });
+  assert.equal(await dlg.getByLabel('Название продукта').inputValue(), 'Пробный продукт');
+  await dlg.getByText('Отмена', { exact: true }).click();
+  await prompt.locator('.remove').click();
+  await dlg.getByText('Создать продукт').waitFor();
+  assert.deepEqual(await guard(), [1, true, false]);
+  await back();
+  await dlg.waitFor({ state: 'detached' });
+  assert.deepEqual(await guard(), [0, false, false]);
+});
+
+test('discarding an edited portion keeps the saved meal and sends no update', async (t) => {
+  const p = await device(t, 137);
+  await open(p);
+  await Promise.all([add(p, 'Обед'), response(p, 'sync')]);
+  let writes = 0;
+  p.on('request', (r) => {
+    if (r.url().endsWith('/api/sync')) writes++;
+  });
+  await p.locator('.meal-row').click();
+  const dlg = p.locator('dialog[aria-labelledby=modal-title]');
+  const prompt = p.locator('.discard-prompt');
+  await dlg.locator('#grams').fill('350');
+  await dlg.getByText('Удалить запись').click();
+  await p.keyboard.press('Escape');
+  assert.equal(await dlg.locator('#grams').inputValue(), '350');
+  await p.keyboard.press('Escape');
+  await prompt.getByText('Продолжить ввод').click();
+  assert.equal(await dlg.locator('#grams').inputValue(), '350');
+  await dlg.getByLabel('Закрыть', { exact: true }).click();
+  await prompt.locator('.remove').click();
+  await dlg.waitFor({ state: 'detached' });
+  await p.locator('.meal-row').click();
+  assert.equal(await dlg.locator('#grams').inputValue(), '200');
+  await p.keyboard.press('Escape');
+  await dlg.waitFor({ state: 'detached' });
+  assert.equal(await prompt.count(), 0);
+  assert.equal(writes, 0);
+});

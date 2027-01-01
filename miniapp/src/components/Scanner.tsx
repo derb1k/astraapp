@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useScannerBack } from './FoodExit';
 import { validBarcode } from '../../server/src/shared/barcode';
 import { useLocale } from '../lib/locale';
 
@@ -6,6 +7,7 @@ const reader = async () => new (await import('@zxing/browser')).BrowserMultiForm
 
 export function Scanner({ found, close }: { found: (code: string) => void; close: () => void }) {
   const { t } = useLocale();
+  useScannerBack(close);
   const video = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(false);
   const [badFile, setBadFile] = useState(false);
